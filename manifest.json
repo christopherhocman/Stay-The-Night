@@ -4,5 +4,10 @@
   "sha256": "85b89a6489de2a92eb57b68389749697d8320f0f7a2f096fca2c19a49a5e3b47",
   "entry": "auto_clicker_gui_v3.py",
   "message": "",
-  "keys": {}
+  "keys": {
+    "ed4db3093651159bfa9b6cedddb9558bfc65729373fe51a4131ae7efd0bd7ff8": {
+      "name": "moi",
+      "active": true
+    }
+  }
 }
