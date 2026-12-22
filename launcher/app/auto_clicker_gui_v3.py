@@ -425,6 +425,14 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("OpenDoor")
+        try:
+            for _b in (getattr(sys, "_MEIPASS", ""), os.path.dirname(os.path.abspath(__file__))):
+                _i = os.path.join(_b, "OpenDoor.ico")
+                if _b and os.path.exists(_i):
+                    root.iconbitmap(_i)
+                    break
+        except Exception:
+            pass
         root.resizable(False, False)
 
         self.q = queue.Queue()
@@ -524,7 +532,17 @@ class App:
         titre.pack(side="left")
         tk.Label(titre, text="OpenDoor", bg=T["bg"], fg=T["text"],
                  font=(FONT, 17, "bold")).pack(anchor="w")
-        tk.Label(titre, text="Roblox · gestion des offres", bg=T["bg"], fg=T["muted"],
+        sous = "Roblox · gestion des offres"
+        try:
+            if os.environ.get("OPENDOOR_CONFIG_DIR"):
+                with open(os.path.join(os.environ["OPENDOOR_CONFIG_DIR"], "profil.json"),
+                          encoding="utf-8") as _f:
+                    _n = (json.load(_f).get("nom") or "").strip()
+                if _n:
+                    sous = f"Bonjour {_n} · gestion des offres"
+        except Exception:
+            pass
+        tk.Label(titre, text=sous, bg=T["bg"], fg=T["muted"],
                  font=(FONT, 9)).pack(anchor="w")
         self.l_statut = tk.Label(head, text="", font=(FONT, 10, "bold"), padx=12, pady=5)
         self.l_statut.pack(side="right")

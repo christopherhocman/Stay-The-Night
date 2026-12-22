@@ -29,6 +29,12 @@ class Launcher:
         self.lic = core.load_license()
 
         root.title("OpenDoor — Launcher")
+        ico = core.asset("OpenDoor.ico")
+        if ico:
+            try:
+                root.iconbitmap(ico)
+            except Exception:
+                pass
         root.configure(bg=BG)
         root.resizable(False, False)
         self.construire()
@@ -45,9 +51,21 @@ class Launcher:
         main = tk.Frame(self.root, bg=BG, padx=18, pady=16)
         main.pack(fill="both", expand=True)
 
-        tk.Label(main, text="OpenDoor", bg=BG, fg=TEXT, font=(FONT, 18, "bold")).pack(anchor="w")
-        self.l_sous = tk.Label(main, text=f"Launcher v{core.LAUNCHER_VERSION}", bg=BG, fg=MUTED,
-                               font=(FONT, 9))
+        tete = tk.Frame(main, bg=BG)
+        tete.pack(fill="x")
+        self.logo = None
+        png = core.asset("OpenDoor_logo.png")
+        if png:
+            try:
+                self.logo = tk.PhotoImage(file=png)
+                tk.Label(tete, image=self.logo, bg=BG).pack(side="left", padx=(0, 12))
+            except Exception:
+                self.logo = None
+        bloc = tk.Frame(tete, bg=BG)
+        bloc.pack(side="left")
+        tk.Label(bloc, text="OpenDoor", bg=BG, fg=TEXT, font=(FONT, 20, "bold")).pack(anchor="w")
+        self.l_sous = tk.Label(bloc, text=f"Entre ta clé pour commencer · v{core.LAUNCHER_VERSION}",
+                               bg=BG, fg=MUTED, font=(FONT, 9))
         self.l_sous.pack(anchor="w")
 
         # --- écran de connexion
@@ -61,6 +79,16 @@ class Launcher:
         self.e_key.pack(anchor="w", pady=(4, 0), ipady=4)
         self.e_key.bind("<Return>", lambda e: self.connexion())
         tk.Label(self.f_login, text="Format : XXXX-XXXX-XXXX-XXXX (donnée par l'administrateur)",
+                 bg=CARD, fg=MUTED, font=(FONT, 8)).pack(anchor="w", pady=(2, 10))
+        tk.Label(self.f_login, text="Ton nom (facultatif)", bg=CARD, fg=TEXT,
+                 font=(FONT, 10, "bold")).pack(anchor="w")
+        self.v_nom = tk.StringVar(value=self.lic.get("display_name", ""))
+        self.e_nom = tk.Entry(self.f_login, textvariable=self.v_nom, width=34, bg=CARD2, fg=TEXT,
+                              insertbackground=TEXT, relief="flat", font=(FONT, 11),
+                              highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT)
+        self.e_nom.pack(anchor="w", pady=(4, 0), ipady=4)
+        self.e_nom.bind("<Return>", lambda e: self.connexion())
+        tk.Label(self.f_login, text="S'affichera dans OpenDoor. Laisse vide pour rester anonyme.",
                  bg=CARD, fg=MUTED, font=(FONT, 8)).pack(anchor="w", pady=(2, 8))
         self.l_err = tk.Label(self.f_login, text="", bg=CARD, fg=RED, font=(FONT, 9),
                               wraplength=380, justify="left")
@@ -73,7 +101,7 @@ class Launcher:
         tk.Label(mid, text=self.mid, bg=CARD, fg=TEXT, font=("Consolas", 9)).pack(side="left", padx=6)
         self.b_copy = self.bouton(mid, "Copier", self.copier_id, CARD2, TEXT, BORDER, pad=(8, 2))
         self.b_copy.pack(side="left")
-        self.b_conn = self.bouton(self.f_login, "Se connecter", self.connexion, ACCENT, "white",
+        self.b_conn = self.bouton(self.f_login, "Entrer  ▶", self.connexion, ACCENT, "white",
                                   "#7aa2ff", bold=True)
         self.b_conn.pack(fill="x", pady=(12, 0))
 
@@ -157,6 +185,11 @@ class Launcher:
         if len(key) < 8:
             self.l_err.config(text="Entre ta clé d'accès.")
             return
+        nom = self.v_nom.get().strip()[:24]
+        try:
+            core.save_license(display_name=nom)
+        except Exception:
+            pass
         self.demarrer(key)
 
     def changer_cle(self):
@@ -207,7 +240,8 @@ class Launcher:
                 key, self.cfg,
                 report=lambda i, s, m: q.put(("step", i, s, m)),
                 log=lambda m: q.put(("log", m)),
-                progress=lambda f: q.put(("progress", f)))
+                progress=lambda f: q.put(("progress", f)),
+                display_name=core.load_license().get("display_name", ""))
             q.put(("done", ctx))
         except core.LauncherError as e:
             q.put(("fail", str(e), e.relogin))
@@ -281,7 +315,8 @@ class Launcher:
             return
         self.sauver_prefs()
         try:
-            core.launch_app(self.ctx["entry"], admin=self.v_admin.get())
+            core.launch_app(self.ctx["entry"], admin=self.v_admin.get(),
+                            name=self.ctx.get("name", ""))
         except core.LauncherError as e:
             self.l_msg.config(text=str(e), fg=RED)
             return

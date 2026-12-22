@@ -55,6 +55,15 @@ def bundle_dir():
     return launcher_dir()
 
 
+def asset(name):
+    """Chemin d'un fichier embarqué (icône, logo)."""
+    for base in (bundle_dir(), launcher_dir()):
+        p = os.path.join(base, name)
+        if os.path.exists(p):
+            return p
+    return ""
+
+
 def _read_json(path, default):
     try:
         with open(path, encoding="utf-8") as f:
@@ -171,8 +180,18 @@ def installed_version():
 def seed_bundled_app():
     """Première utilisation : copie l'appli livrée avec le launcher (fonctionne sans internet)."""
     bundled = os.path.join(bundle_dir(), "app")
-    if not os.path.isdir(APP_DIR) and os.path.isdir(bundled):
+    if not os.path.isdir(bundled):
+        return
+    if not os.path.isdir(APP_DIR):
         shutil.copytree(bundled, APP_DIR)
+        return
+    try:    # l'appli embarquée est plus récente que celle installée : on la remplace
+        with open(os.path.join(bundled, "VERSION"), encoding="utf-8") as f:
+            neuve = f.read().strip()
+        if version_tuple(neuve) > version_tuple(installed_version()):
+            shutil.copytree(bundled, APP_DIR, dirs_exist_ok=True)
+    except Exception:
+        pass
 
 
 def download_and_install(manifest, progress, log):
@@ -317,11 +336,15 @@ def winget_install(package_id, log):
 
 
 # ---------------------- Lancement ----------------------
-def launch_app(entry, admin=False):
+def launch_app(entry, admin=False, name=""):
     script = os.path.join(APP_DIR, entry)
     if not os.path.exists(script):
         raise LauncherError(f"Fichier de l'appli introuvable : {entry}")
     os.makedirs(USER_DIR, exist_ok=True)
+    try:    # nom affiché dans l'appli
+        _write_json(os.path.join(USER_DIR, "profil.json"), {"nom": name})
+    except Exception:
+        pass
     if FROZEN:
         prog, args = sys.executable, ["--run-app", script]
     else:
@@ -345,7 +368,7 @@ def launch_app(entry, admin=False):
 STEPS = ["Licence", "Mise à jour", "Python", "Bibliothèques", "Tesseract OCR"]
 
 
-def run_pipeline(key, cfg, report, log, progress):
+def run_pipeline(key, cfg, report, log, progress, display_name=""):
     """report(index, état, message) avec état dans run / ok / warn / err. Retourne un contexte."""
     ctx = {"entry": DEFAULT_ENTRY, "name": "", "message": "", "offline": False}
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -380,6 +403,8 @@ def run_pipeline(key, cfg, report, log, progress):
         save_state(entry=ctx["entry"])
     else:
         ctx["entry"] = load_state().get("entry", DEFAULT_ENTRY)
+    if display_name:
+        ctx["name"] = display_name
     who = f" {ctx['name']}" if ctx["name"] else ""
     report(0, "warn" if ctx["offline"] else "ok",
            "Mode hors ligne" if ctx["offline"] else f"Bienvenue{who}")

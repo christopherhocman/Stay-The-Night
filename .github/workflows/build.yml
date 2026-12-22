@@ -33,8 +33,9 @@ jobs:
       - name: Construire OpenDoor.exe
         working-directory: launcher
         run: >
-          python -m PyInstaller --noconfirm --onefile --windowed --name OpenDoor --paths .
+          python -m PyInstaller --noconfirm --onefile --windowed --name OpenDoor --icon OpenDoor.ico --paths .
           --add-data "app;app" --add-data "launcher_config.json;."
+          --add-data "OpenDoor.ico;." --add-data "OpenDoor_logo.png;."
           --hidden-import mss
           --hidden-import numpy
           --hidden-import PIL
