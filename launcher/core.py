@@ -386,7 +386,7 @@ def launch_app(entry, admin=False, name=""):
 STEPS = ["Licence", "Mise à jour", "Python", "Bibliothèques", "Tesseract OCR"]
 
 
-def run_pipeline(key, cfg, report, log, progress, display_name=""):
+def run_pipeline(key, cfg, report, log, progress, display_name="", server_checked=False):
     """report(index, état, message) avec état dans run / ok / warn / err. Retourne un contexte."""
     ctx = {"entry": DEFAULT_ENTRY, "name": "", "message": "", "offline": False}
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -407,7 +407,12 @@ def run_pipeline(key, cfg, report, log, progress, display_name=""):
             raise LauncherError(f"Impossible de joindre le serveur de licences ({e}).")
         ctx["offline"] = True
         ctx["name"] = lic.get("name", "")
-    if manifest is not None:
+    if manifest is not None and server_checked:   # clé déjà validée par le serveur de comptes
+        save_license(key=key, last_ok=time.time())
+        ctx["message"] = manifest.get("message", "")
+        ctx["entry"] = manifest.get("entry", DEFAULT_ENTRY)
+        save_state(entry=ctx["entry"])
+    elif manifest is not None:
         ok, msg, name = check_license(manifest, key, mid)
         if not ok:
             if msg == "Clé invalide.":

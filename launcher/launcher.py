@@ -8,6 +8,7 @@ import time
 import tkinter as tk
 
 import core
+import panel
 
 BG, CARD, CARD2, BORDER = "#12141a", "#1c1f29", "#262a37", "#343a4d"
 TEXT, MUTED = "#e8eaf0", "#8a91a5"
@@ -203,6 +204,7 @@ class Launcher:
         self.b_retry = self.bouton(bas, "Réessayer", self.reessayer, CARD2, TEXT, BORDER)
         self.b_cle = self.bouton(bas, "Changer de compte / de clé", self.changer_cle, CARD2, TEXT, BORDER)
         self.b_cle.pack(side="left", padx=(6, 0))
+        self.b_admin = self.bouton(bas, "⚙ Administration", self.ouvrir_admin, CARD2, ORANGE, BORDER)
 
     def bouton(self, parent, texte, cmd, bg, fg, hover, bold=False, pad=(14, 8)):
         b = tk.Button(parent, text=texte, command=cmd, bg=bg, fg=fg, activebackground=hover,
@@ -274,9 +276,21 @@ class Launcher:
             return
         self.v_key.set("")
         if self.auth_url:
-            core.save_license(account={}, key="")
+            core.save_license(account={}, key="", role="")
             self.v_pw.set("")
         self.afficher_login()
+
+    # ---------- Administration ----------
+    def maj_admin(self):
+        est_admin = bool(self.auth_url) and core.load_license().get("role") == "admin"
+        self.b_admin.pack_forget()
+        if est_admin:
+            self.b_admin.pack(side="left", padx=(6, 0))
+
+    def ouvrir_admin(self):
+        acc = (core.load_license().get("account") or {})
+        if self.auth_url and acc.get("token"):
+            panel.Panel(self.root, self.auth_url, acc)
 
     # ---------- Comptes ----------
     def detecter_mode(self):
@@ -344,7 +358,7 @@ class Launcher:
             self.compte_nom = res["name"]
             token = res.get("token") or (self.lic.get("account") or {}).get("token", "")
             core.save_license(account={"username": res["name"], "token": token}, key=res["key"],
-                              display_name=res["name"])
+                              display_name=res["name"], role=res.get("role", "user"))
             self.lic = core.load_license()
             if res.get("must_change") and chemin != "/change":
                 self.cacher_tout()
@@ -352,7 +366,7 @@ class Launcher:
                 self.f_chg.pack(fill="x", pady=(14, 0))
                 return
             self.pw_tmp = ""
-            return self.demarrer(res["key"])
+            return self.demarrer(res["key"], serveur=True)
         msg = res.get("message", "Erreur.")
         if chemin == "/session" and res.get("reseau") and self.lic.get("key"):
             return self.demarrer(self.lic["key"])      # hors ligne : délai de grâce de la licence
@@ -368,7 +382,7 @@ class Launcher:
             return
         key = self.v_key.get().strip() or core.load_license().get("key", "") or getattr(self, "key", "")
         if key:
-            self.demarrer(key)
+            self.demarrer(key, serveur=getattr(self, "serveur", False))
 
     def sauver_prefs(self):
         try:
@@ -377,10 +391,11 @@ class Launcher:
             pass
 
     # ---------- Pipeline ----------
-    def demarrer(self, key):
+    def demarrer(self, key, serveur=False):
         if self.busy:
             return
         self.busy = True
+        self.serveur = serveur
         self.ctx = None
         self.etape = None
         self.key = key
@@ -396,9 +411,9 @@ class Launcher:
         self.txt.delete("1.0", "end")
         self.txt.config(state="disabled")
         self.progres(0)
-        threading.Thread(target=self.travail, args=(key,), daemon=True).start()
+        threading.Thread(target=self.travail, args=(key, serveur), daemon=True).start()
 
-    def travail(self, key):
+    def travail(self, key, serveur=False):
         q = self.q
         try:
             ctx = core.run_pipeline(
@@ -406,7 +421,8 @@ class Launcher:
                 report=lambda i, s, m: q.put(("step", i, s, m)),
                 log=lambda m: q.put(("log", m)),
                 progress=lambda f: q.put(("progress", f)),
-                display_name=core.load_license().get("display_name", ""))
+                display_name=core.load_license().get("display_name", ""),
+                server_checked=serveur)
             q.put(("done", ctx))
         except core.LauncherError as e:
             q.put(("fail", str(e), e.relogin))
@@ -460,6 +476,7 @@ class Launcher:
         self.l_bienv.config(text=f"Tout est prêt{nom} ✔  (appli v{ctx.get('version', '?')})")
         self.l_msg.config(text=ctx.get("message", ""))
         self.progres(1)
+        self.maj_admin()
         self.b_play.config(state="normal", bg=GREEN, fg="#08210f")
         if self.v_auto.get():
             self.l_bienv.config(text=self.l_bienv.cget("text") + "  — lancement…")
