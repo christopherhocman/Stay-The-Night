@@ -121,7 +121,7 @@ DEF_STAB = 2                # analyses consécutives qui doivent voir le vert av
 TOL_CAL = 80                # tolérance autour de la couleur calibrée (somme des écarts B+G+R)
 DEF_AFK_KEY = "space"
 DEF_AFK_MIN, DEF_AFK_MAX = 45.0, 90.0
-DEF_RACCOURCIS = {"toggle": "f6", "bouton": "f8", "deco": "f9", "texte": "f10"}
+DEF_RACCOURCIS = {"toggle": "f6", "bouton": "f8", "deco": "f9", "texte": "f10", "jeu": "f7"}
 GRAPH_SEAUX, GRAPH_PAS = 12, 300      # 12 barres de 5 minutes = 60 minutes
 
 FONT = "Segoe UI"
@@ -512,7 +512,7 @@ class App:
         self.mini = None
         self.poll()
         if self.mode_jeu_demande():
-            root.after(200, self.vers_mini)
+            root.after(300, self._mini_securise)
 
     # ---------- Mode jeu (petite fenêtre) ----------
     def mode_jeu_demande(self):
@@ -521,6 +521,17 @@ class App:
                 return bool(json.load(f).get("mode_jeu"))
         except Exception:
             return False
+
+    def _mini_securise(self):
+        try:
+            self.vers_mini()
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            try:
+                self.root.deiconify()
+            except Exception:
+                pass
 
     def vers_mini(self):
         if self.mini is None:
@@ -543,8 +554,9 @@ class App:
             tk.Label(haut, text="OpenDoor", bg=T["bg"], fg=T["text"], font=(FONT, 10, "bold")).pack(side="left")
             self.mi_statut = tk.Label(haut, text="", font=(FONT, 8, "bold"), padx=8, pady=2)
             self.mi_statut.pack(side="left", padx=8)
-            tk.Button(haut, text="⤢", command=self.vers_complet, bg=T["card2"], fg=T["text"], relief="flat",
-                      bd=0, padx=8, cursor="hand2", font=(FONT, 10, "bold")).pack(side="right")
+            self.mi_exp = tk.Button(haut, text="⤢", command=self.vers_complet, bg=T["card2"], fg=T["text"], relief="flat",
+                      bd=0, padx=8, cursor="hand2", font=(FONT, 10, "bold"))
+            self.mi_exp.pack(side="right")
             corps = tk.Frame(m, bg=T["card"], padx=10, pady=6)
             corps.pack(fill="x", padx=10)
             self.mi_acc = tk.Label(corps, text="", bg=T["card"], fg=T["text"], font=(FONT, 11, "bold"))
@@ -566,11 +578,30 @@ class App:
         self.root.withdraw()
         self.mini.deiconify()
         self.maj_mini()
+        self.memoriser_mode(True)
 
     def vers_complet(self):
         if self.mini is not None:
             self.mini.withdraw()
         self.root.deiconify()
+        self.memoriser_mode(False)
+
+    def basculer_jeu(self):
+        if self.mini is not None and self.mini.state() != "withdrawn":
+            self.vers_complet()
+        else:
+            self.vers_mini()
+
+    def memoriser_mode(self, jeu):
+        try:
+            chemin = os.path.join(os.environ["OPENDOOR_CONFIG_DIR"], "profil.json")
+            with open(chemin, encoding="utf-8") as f:
+                d = json.load(f)
+            d["mode_jeu"] = bool(jeu)
+            with open(chemin, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+        except Exception:
+            pass
 
     def maj_mini(self):
         if getattr(self, "mini", None) is None:
@@ -584,6 +615,7 @@ class App:
                             fg="white" if on else T["muted"])
         s = self.session_s
         self.mi_acc.config(text=f"✔ {self.accepts}")
+        self.mi_exp.config(text=f"⤢ {self.rac('jeu')}")
         self.mi_gain.config(text=(f"${self.total:,}".replace(",", " ") if "texte" in self.zones else ""))
         self.mi_temps.config(text=f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}")
 
@@ -622,6 +654,9 @@ class App:
                  font=(FONT, 9)).pack(anchor="w")
         self.l_statut = tk.Label(head, text="", font=(FONT, 10, "bold"), padx=12, pady=5)
         self.l_statut.pack(side="right")
+        self.b_jeu = tk.Button(head, text="", command=self.vers_mini, bg=T["card2"], fg=T["text"], relief="flat",
+                               bd=0, padx=10, pady=5, cursor="hand2", font=(FONT, 9, "bold"))
+        self.b_jeu.pack(side="right", padx=(0, 8))
 
         # --- cartes de statistiques
         cartes = tk.Frame(main, bg=T["bg"])
@@ -800,16 +835,16 @@ class App:
         # --- colonne de droite : raccourcis et options
         lbl(droite, "Raccourcis clavier", bold=True).grid(row=0, column=0, columnspan=2, sticky="w")
         noms = (("toggle", "Démarrer / Arrêter"), ("bouton", "Zone Accepter"),
-                ("deco", "Zone déconnexion"), ("texte", "Zone Somme"))
+                ("deco", "Zone déconnexion"), ("texte", "Zone Somme"), ("jeu", "Mode jeu (petite fenêtre)"))
         for i, (cle, nom) in enumerate(noms):
             lbl(droite, nom).grid(row=1 + i, column=0, sticky="w")
             ent(droite, self.v_rac[cle], 7).grid(row=1 + i, column=1, sticky="w", padx=(10, 0), pady=1)
 
-        lbl(droite, "Options", bold=True).grid(row=5, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        lbl(droite, "Options", bold=True).grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 0))
         chk(droite, "Touches envoyées seulement si\nRoblox est au premier plan", self.v_focus
-            ).grid(row=6, column=0, columnspan=2, sticky="w")
-        chk(droite, "Garder cette fenêtre au-dessus", self.v_top
             ).grid(row=7, column=0, columnspan=2, sticky="w")
+        chk(droite, "Garder cette fenêtre au-dessus", self.v_top
+            ).grid(row=8, column=0, columnspan=2, sticky="w")
 
     def changer_theme(self, nom):
         if nom == self.v_theme.get():
@@ -822,6 +857,13 @@ class App:
     def reconstruire(self):
         """Recrée toute l'interface avec la palette active (les réglages sont conservés)."""
         self._cache = {}
+        if getattr(self, "mini", None) is not None:
+            try:
+                self.mini.destroy()
+            except Exception:
+                pass
+            self.mini = None
+            self.root.deiconify()
         for w in self.root.winfo_children():
             w.destroy()
         self.root.configure(bg=T["bg"])
@@ -839,6 +881,7 @@ class App:
     def maj_libelles(self):
         """Affiche les raccourcis actuels sur les boutons."""
         try:
+            self.b_jeu.config(text=f"🎮 Mode jeu  ({self.rac('jeu')})")
             self.b_start.config(text=f"▶  Démarrer  ({self.rac('toggle')})")
             self.b_stop.config(text=f"■  Arrêter  ({self.rac('toggle')})")
             self.b_zone_bouton.config(text=f"Choisir la zone « Accepter »   {self.rac('bouton')}")
@@ -1101,6 +1144,8 @@ class App:
         action = self.reglages.get("rac", {}).get(nom) if nom else None
         if action == "toggle":
             self.q.put(("toggle", None))
+        elif action == "jeu":
+            self.q.put(("jeu", None))
         elif action:
             self.q.put(("zone", action))
 
@@ -1112,6 +1157,8 @@ class App:
                     self.log(*val)
                 elif kind == "toggle":
                     self.arreter() if self.en_cours() else self.demarrer()
+                elif kind == "jeu":
+                    self.basculer_jeu()
                 elif kind == "arret":
                     self.arreter()
                 elif kind == "zone":
