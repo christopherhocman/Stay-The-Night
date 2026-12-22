@@ -10,12 +10,13 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import uuid
 import zipfile
 from datetime import date
 
-LAUNCHER_VERSION = "1.1.0"
+LAUNCHER_VERSION = "1.2.0"
 APP_NAME = "AutoAccept"
 IS_WIN = os.name == "nt"
 FROZEN = getattr(sys, "frozen", False)      # True quand on tourne dans OpenDoor.exe
@@ -467,3 +468,75 @@ def run_pipeline(cfg, report, log, progress, name="", offline=False):
     else:
         report(4, "warn", "Tesseract introuvable")
     return ctx
+
+
+# ---------------------- Publication d'une version (administrateurs) ----------------------
+GH_OWNER, GH_REPO, GH_BRANCH = "christopherhocman", "Stay-The-Night", "main"
+
+
+def _gh_api(methode, chemin, token, corps=None):
+    import base64  # noqa: F401
+    data = json.dumps(corps).encode("utf-8") if corps is not None else None
+    req = urllib.request.Request("https://api.github.com" + chemin, data=data, method=methode, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json", "User-Agent": "OpenDoor-Launcher"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, json.loads(r.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode("utf-8"))
+        except Exception:
+            return e.code, {}
+    except Exception as e:
+        raise LauncherError(f"GitHub injoignable : {e}")
+
+
+def _gh_put(token, nom, contenu, message):
+    import base64
+    base = f"/repos/{GH_OWNER}/{GH_REPO}/contents/{nom}"
+    code, info = _gh_api("GET", f"{base}?ref={GH_BRANCH}", token)
+    corps = {"message": message, "branch": GH_BRANCH, "content": base64.b64encode(contenu).decode()}
+    if code == 200 and info.get("sha"):
+        corps["sha"] = info["sha"]
+    elif code not in (200, 404):
+        raise LauncherError(f"GitHub {code} : {info.get('message', '')}")
+    code, info = _gh_api("PUT", base, token, corps)
+    if code not in (200, 201):
+        raise LauncherError(f"GitHub {code} : {info.get('message', '')}")
+
+
+def publier_version(token, dossier, version, log):
+    """Zippe `dossier`, l'envoie sur GitHub et met à jour manifest.json (les clés/message sont conservés)."""
+    import io
+    version = version.strip()
+    if not re.match(r"^\d+(\.\d+){1,3}$", version):
+        raise LauncherError("Numéro de version invalide (exemple : 1.5.0).")
+    entry = "auto_clicker_gui_v3.py"
+    if not os.path.isfile(os.path.join(dossier, entry)):
+        raise LauncherError(f"Le dossier doit contenir {entry}.")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for racine, dirs, files in os.walk(dossier):
+            dirs[:] = [d for d in dirs if d != "__pycache__"]
+            for fn in files:
+                if fn.endswith(".pyc") or fn in ("config.json", "zones.json", "VERSION"):
+                    continue
+                full = os.path.join(racine, fn)
+                z.write(full, os.path.relpath(full, dossier))
+        z.writestr("VERSION", version)
+    data = buf.getvalue()
+    log(f"Archive prête ({len(data) // 1024} Ko). Envoi sur GitHub…")
+    _gh_put(token, "app.zip", data, f"Appli {version}")
+    code, info = _gh_api("GET", f"/repos/{GH_OWNER}/{GH_REPO}/contents/manifest.json?ref={GH_BRANCH}", token)
+    if code != 200:
+        raise LauncherError(f"Manifeste introuvable ({code}).")
+    import base64
+    man = json.loads(base64.b64decode(info["content"]).decode("utf-8-sig"))
+    man["version"] = version
+    man["sha256"] = hashlib.sha256(data).hexdigest()
+    man["entry"] = entry
+    man["download_url"] = f"https://raw.githubusercontent.com/{GH_OWNER}/{GH_REPO}/{GH_BRANCH}/app.zip"
+    _gh_put(token, "manifest.json", json.dumps(man, indent=2, ensure_ascii=False).encode("utf-8"),
+            f"Version {version}")
+    log(f"Version {version} publiée. Les utilisateurs la reçoivent à leur prochain lancement (cache GitHub : ~5 min).")

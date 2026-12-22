@@ -5,6 +5,7 @@ qui revérifie à chaque fois que le compte est bien admin.
 """
 import tkinter as tk
 
+import core
 import theme as T
 
 
@@ -22,7 +23,7 @@ class AdminView(tk.Frame):
         onglets = tk.Frame(self, bg=T.BG)
         onglets.pack(fill="x")
         self.b_tabs = {}
-        for cle, texte in (("comptes", "Comptes"), ("cles", "Clés d'accès"), ("message", "Message")):
+        for cle, texte in (("comptes", "Comptes"), ("cles", "Clés d'accès"), ("message", "Message"), ("maj", "Mises à jour")):
             b = T.bouton(onglets, texte, lambda c=cle: self.onglet(c), "ghost", small=True)
             b.pack(side="left", padx=(0, 6))
             self.b_tabs[cle] = b
@@ -44,12 +45,71 @@ class AdminView(tk.Frame):
         T.champ(self.f_msg, self.v_msg, width=60).pack(anchor="w", pady=8)
         T.bouton(self.f_msg, "Publier le message", self.publier_msg, "primary").pack(anchor="w")
 
+        self.f_maj = tk.Frame(self.corps, bg=T.CARD)
+        tk.Label(self.f_maj, text="Publier une nouvelle version d'OpenDoor : le dossier choisi doit contenir "
+                 "auto_clicker_gui_v3.py. Tous les utilisateurs la reçoivent automatiquement.",
+                 bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), wraplength=520, justify="left").pack(anchor="w")
+        self.v_ver, self.v_dos, self.v_tok = tk.StringVar(), tk.StringVar(value=core.APP_DIR), tk.StringVar()
+        try:
+            self.v_tok.set((core.load_license().get("admin_gh") or ""))
+        except Exception:
+            pass
+        for titre, var, show in (("Numéro de version (ex. 1.5.0)", self.v_ver, ""),
+                                 ("Dossier de la nouvelle version", self.v_dos, ""),
+                                 ("Jeton GitHub (gardé sur ce PC)", self.v_tok, "•")):
+            tk.Label(self.f_maj, text=titre, bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9, "bold")).pack(anchor="w", pady=(8, 0))
+            lig = tk.Frame(self.f_maj, bg=T.CARD)
+            lig.pack(anchor="w")
+            T.champ(lig, var, width=48, show=show).pack(side="left", ipady=3)
+            if var is self.v_dos:
+                T.bouton(lig, "Parcourir…", self.parcourir, "ghost", small=True).pack(side="left", padx=(6, 0))
+        self.b_pub = T.bouton(self.f_maj, "Publier la version", self.publier_version, "primary")
+        self.b_pub.pack(anchor="w", pady=(12, 0))
+
         self.barre = tk.Frame(self, bg=T.BG)
         self.barre.pack(fill="x", pady=(10, 0))
         self.l_msg = tk.Label(self, text="", bg=T.BG, fg=T.MUTED, font=(T.FONT, 9), anchor="w",
                               wraplength=560, justify="left")
         self.l_msg.pack(fill="x", pady=(6, 0))
         self.onglet("comptes")
+
+    # ---------- mises à jour ----------
+    def parcourir(self):
+        from tkinter import filedialog
+        d = filedialog.askdirectory(parent=self.L.root, initialdir=self.v_dos.get() or None)
+        if d:
+            self.v_dos.set(d)
+
+    def publier_version(self):
+        tok = self.v_tok.get().strip()
+        if not tok:
+            return self.msg("Colle ton jeton GitHub (il reste sur ce PC).", T.RED)
+        if not self.confirmer(f"Publier la version {self.v_ver.get().strip()} pour tous les utilisateurs ?"):
+            return
+        core.save_license(admin_gh=tok)
+        T.activer(self.b_pub, False)
+        self.msg("Publication en cours…")
+        ver, dos = self.v_ver.get(), self.v_dos.get().strip()
+
+        def travail():
+            try:
+                core.publier_version(tok, dos, ver, lambda m: self.L.q.put(("cb", lambda _r, m=m: self.msg(m), None)))
+                res = (True, "")
+            except core.LauncherError as e:
+                res = (False, str(e))
+            except Exception as e:
+                res = (False, f"Erreur : {e}")
+            self.L.q.put(("cb", self.fin_publication, res))
+        import threading
+        threading.Thread(target=travail, daemon=True).start()
+
+    def fin_publication(self, res):
+        T.activer(self.b_pub, True, "primary")
+        if res[0]:
+            self.msg("Version publiée ✔ — les utilisateurs la reçoivent à leur prochain lancement "
+                     "(compter ~5 minutes de délai GitHub).", T.GREEN)
+        else:
+            self.msg(res[1], T.RED)
 
     # ---------- utilitaires ----------
     def msg(self, texte, couleur=None):
@@ -71,9 +131,13 @@ class AdminView(tk.Frame):
             w.destroy()
         self.liste.pack_forget()
         self.f_msg.pack_forget()
+        self.f_maj.pack_forget()
         for sb in self.corps.pack_slaves():
             if isinstance(sb, tk.Scrollbar):
                 sb.pack_forget()
+        if nom == "maj":
+            self.f_maj.pack(fill="both", expand=True)
+            return self.msg(f"Version installée sur ce PC : {core.installed_version()}")
         if nom == "message":
             self.f_msg.pack(fill="both", expand=True)
             self.msg("")
