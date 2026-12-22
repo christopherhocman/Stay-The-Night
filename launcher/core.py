@@ -164,6 +164,24 @@ def fetch_manifest(url):
         return json.loads(r.read().decode("utf-8-sig"))
 
 
+def auth_call(base, path, body, timeout=20):
+    """Appelle le serveur de comptes. Retourne toujours un dict ; 'reseau': True si injoignable."""
+    import urllib.error
+    try:
+        req = urllib.request.Request(
+            base.rstrip("/") + path, data=json.dumps(body).encode("utf-8"), method="POST",
+            headers={"Content-Type": "application/json", "User-Agent": f"OpenDoor/{LAUNCHER_VERSION}"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read().decode("utf-8"))
+        except Exception:
+            return {"ok": False, "message": f"Erreur du serveur ({e.code})."}
+    except Exception as e:
+        return {"ok": False, "reseau": True, "message": f"Serveur de comptes injoignable ({e})."}
+
+
 def version_tuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", v or "0")) or (0,)
 
