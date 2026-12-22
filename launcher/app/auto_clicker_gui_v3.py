@@ -422,18 +422,22 @@ def btn(parent, text, cmd, color=None, fg=None, hover="auto", bold=False, pad=14
 
 # ---------------------- Application ----------------------
 class App:
-    def __init__(self, root):
+    def __init__(self, root, host=None):
+        """host : cadre d'un autre programme (le launcher) dans lequel l'appli s'affiche ; None = fenêtre à elle."""
         self.root = root
-        root.title("OpenDoor")
-        try:
-            for _b in (getattr(sys, "_MEIPASS", ""), os.path.dirname(os.path.abspath(__file__))):
-                _i = os.path.join(_b, "OpenDoor.ico")
-                if _b and os.path.exists(_i):
-                    root.iconbitmap(_i)
-                    break
-        except Exception:
-            pass
-        root.resizable(False, False)
+        self.host = host
+        self.cont = host if host is not None else root
+        if host is None:
+            root.title("OpenDoor")
+            try:
+                for _b in (getattr(sys, "_MEIPASS", ""), os.path.dirname(os.path.abspath(__file__))):
+                    _i = os.path.join(_b, "OpenDoor.ico")
+                    if _b and os.path.exists(_i):
+                        root.iconbitmap(_i)
+                        break
+            except Exception:
+                pass
+            root.resizable(False, False)
 
         self.q = queue.Queue()
         self.stop_evt = threading.Event()
@@ -459,7 +463,7 @@ class App:
         self.live_ratio = None
         self.v_theme = tk.StringVar(value=cfg.get("theme", THEME_DEFAUT))
         set_theme(self.v_theme.get())
-        root.configure(bg=T["bg"])
+        self.cont.configure(bg=T["bg"])
 
         self.v_seuil = tk.StringVar(value=str(cfg.get("seuil_vert", 2)))
         self.v_accept = tk.StringVar(value=cfg.get("touche_accepter", "e"))
@@ -496,8 +500,9 @@ class App:
             v.trace_add("write", lambda *a: self.maj_reglages())
         self.maj_reglages()
 
-        root.attributes("-topmost", self.v_top.get())
-        self.v_top.trace_add("write", lambda *a: root.attributes("-topmost", self.v_top.get()))
+        if host is None:
+            root.attributes("-topmost", self.v_top.get())
+            self.v_top.trace_add("write", lambda *a: root.attributes("-topmost", self.v_top.get()))
         for v in self.v_rac.values():
             v.trace_add("write", lambda *a: self.maj_libelles())
 
@@ -508,7 +513,8 @@ class App:
         self.maj_libelles()
 
         keyboard.Listener(on_press=self.on_key).start()
-        root.protocol("WM_DELETE_WINDOW", self.fermer)
+        if host is None:
+            root.protocol("WM_DELETE_WINDOW", self.fermer)
         self.mini = None
         self.poll()
         if self.mode_jeu_demande():
@@ -630,7 +636,7 @@ class App:
         return v
 
     def construire(self):
-        main = tk.Frame(self.root, bg=T["bg"], padx=14, pady=12)
+        main = tk.Frame(self.cont, bg=T["bg"], padx=14, pady=12)
         main.pack(fill="both", expand=True)
 
         # --- en-tête : titre + pastille de statut
@@ -864,9 +870,9 @@ class App:
                 pass
             self.mini = None
             self.root.deiconify()
-        for w in self.root.winfo_children():
+        for w in self.cont.winfo_children():
             w.destroy()
-        self.root.configure(bg=T["bg"])
+        self.cont.configure(bg=T["bg"])
         self.construire()
         self.maj_etats()
         self.maj_statut(self.en_cours())

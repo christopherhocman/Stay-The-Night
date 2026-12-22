@@ -2,7 +2,10 @@
 OpenDoor - Launcher : compte (connexion / inscription), clé d'accès, mises à jour,
 administration, puis lancement de l'appli (en mode normal ou en « mode jeu » compact).
 """
+import importlib.util
+import os
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -13,7 +16,8 @@ import theme as T
 
 ICONES = {"wait": ("○", T.MUTED), "run": ("◔", T.AMBER), "ok": ("✔", T.GREEN),
           "warn": ("⚠", T.AMBER), "err": ("✘", T.RED)}
-PREFS = {"admin": False, "auto": False, "jeu": False, "fermer": True}
+PREFS = {"admin": False, "auto": False, "jeu": False}
+APP_W, APP_H = 568, 748          # taille naturelle de la page OpenDoor
 
 
 class Launcher:
@@ -27,6 +31,8 @@ class Launcher:
         self.acc, self.info = {}, {}
         self.ctx, self.busy, self.etape, self.erreur = None, False, None, ""
         self.pw_tmp = ""
+        self.app = None            # appli OpenDoor affichée dans le launcher
+        self.auto_ouvrir = "--ouvrir" in sys.argv
         self.mode_auth = "login"
         self.page = "accueil"
 
@@ -46,27 +52,30 @@ class Launcher:
                 self.logo = tk.PhotoImage(file=png)
             except Exception:
                 self.logo = None
+        T.K = max(1.0, root.winfo_fpixels("1i") / 96.0)
         self.centrer(860, 580)
 
         o = dict(PREFS)
         o.update(self.lic.get("opts") or {})
         self.v_admin, self.v_auto = tk.BooleanVar(value=o["admin"]), tk.BooleanVar(value=o["auto"])
-        self.v_jeu, self.v_fermer = tk.BooleanVar(value=o["jeu"]), tk.BooleanVar(value=o["fermer"])
+        self.v_jeu = tk.BooleanVar(value=o["jeu"])
 
         self.f_load = self.construire_chargement()
         self.f_auth = self.construire_auth()
         self.f_chg = self.construire_changement()
         self.f_hub = self.construire_hub()
         self.afficher("load")
-        root.protocol("WM_DELETE_WINDOW", root.destroy)
+        root.protocol("WM_DELETE_WINDOW", self.quitter)
         self.poll()
         threading.Thread(target=self.initialiser, daemon=True).start()
 
     # ================= utilitaires =================
     def centrer(self, w, h):
         try:
+            w, h = T.px(w), T.px(h)
+            h = min(h, self.root.winfo_screenheight() - 90)
             x = (self.root.winfo_screenwidth() - w) // 2
-            y = max(20, (self.root.winfo_screenheight() - h) // 3)
+            y = max(10, (self.root.winfo_screenheight() - h) // 3)
             self.root.geometry(f"{w}x{h}+{x}+{y}")
         except Exception:
             self.root.geometry(f"{w}x{h}")
@@ -104,7 +113,7 @@ class Launcher:
     def sauver_prefs(self):
         try:
             core.save_license(opts={"admin": self.v_admin.get(), "auto": self.v_auto.get(),
-                                    "jeu": self.v_jeu.get(), "fermer": self.v_fermer.get()})
+                                    "jeu": self.v_jeu.get()})
         except Exception:
             pass
 
@@ -142,9 +151,9 @@ class Launcher:
             e.pack(anchor="w", pady=(3, 0), ipady=4)
             e.bind("<Return>", lambda ev: self.valider_auth())
             self.champs[cle] = (bloc, e)
-        self.l_err_auth = tk.Label(carte, text="", bg=T.CARD, fg=T.RED, font=(T.FONT, 9), wraplength=300, justify="left")
+        self.l_err_auth = tk.Label(carte, text="", bg=T.CARD, fg=T.RED, font=(T.FONT, 9), wraplength=T.px(300), justify="left")
         self.b_auth = T.bouton(carte, "Entrer  ▶", self.valider_auth, "primary")
-        self.l_note_auth = tk.Label(carte, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 8), wraplength=300, justify="left")
+        self.l_note_auth = tk.Label(carte, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 8), wraplength=T.px(300), justify="left")
         self.basculer("login")
         return f
 
@@ -180,7 +189,7 @@ class Launcher:
             e = T.champ(carte, var, width=32, show="•")
             e.pack(anchor="w", pady=(0, 6), ipady=4)
             e.bind("<Return>", lambda ev: self.valider_changement_force())
-        self.l_err_chg = tk.Label(carte, text="", bg=T.CARD, fg=T.RED, font=(T.FONT, 9), wraplength=300, justify="left")
+        self.l_err_chg = tk.Label(carte, text="", bg=T.CARD, fg=T.RED, font=(T.FONT, 9), wraplength=T.px(300), justify="left")
         self.l_err_chg.pack(anchor="w")
         T.bouton(carte, "Enregistrer  ▶", self.valider_changement_force, "primary").pack(fill="x", pady=(8, 0))
         return f
@@ -188,12 +197,13 @@ class Launcher:
     # ================= hub (barre latérale + pages) =================
     def construire_hub(self):
         f = tk.Frame(self.root, bg=T.BG)
-        side = tk.Frame(f, bg=T.SIDE, width=210)
+        side = tk.Frame(f, bg=T.SIDE, width=T.px(210))
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
         self.marque(side, taille=2, bg=T.SIDE).pack(anchor="w", padx=18, pady=(20, 22))
         self.nav = {}
-        for cle, texte in (("accueil", "Accueil"), ("compte", "Compte"), ("admin", "Administration"), ("reglages", "Réglages")):
+        for cle, texte in (("accueil", "Accueil"), ("opendoor", "OpenDoor"), ("compte", "Compte"),
+                           ("admin", "Administration"), ("reglages", "Réglages")):
             ligne = tk.Frame(side, bg=T.SIDE, cursor="hand2")
             barre = tk.Frame(ligne, bg=T.SIDE, width=3)
             barre.pack(side="left", fill="y")
@@ -203,7 +213,8 @@ class Launcher:
             for w in (ligne, lab):
                 w.bind("<Button-1>", lambda e, c=cle: self.aller(c))
             self.nav[cle] = (ligne, barre, lab)
-            ligne.pack(fill="x", pady=1)
+            if cle != "opendoor":
+                ligne.pack(fill="x", pady=1)
         pied = tk.Frame(side, bg=T.SIDE)
         pied.pack(side="bottom", fill="x", padx=18, pady=14)
         self.l_pied_nom = tk.Label(pied, text="", bg=T.SIDE, fg=T.TEXT, font=(T.FONT, 10, "bold"), anchor="w")
@@ -216,6 +227,7 @@ class Launcher:
         self.zone.pack(side="left", fill="both", expand=True)
         self.pages = {
             "accueil": self.page_accueil(self.zone),
+            "opendoor": tk.Frame(self.zone, bg=T.BG),
             "compte": self.page_compte(self.zone),
             "admin": panel.AdminView(self.zone, self),
             "reglages": self.page_reglages(self.zone),
@@ -234,7 +246,16 @@ class Launcher:
     def aller(self, nom):
         if nom == "admin" and self.info.get("role") != "admin":
             return
+        if nom == "opendoor" and self.app is None:
+            return
         self.page = nom
+        try:
+            w, h = (210 + 52 + APP_W + 20, APP_H + 60 + 20) if nom == "opendoor" else (860, 580)
+            if (w, h) != getattr(self, "taille", None):
+                self.taille = (w, h)
+                self.centrer(w, h)
+        except Exception:
+            pass
         for p in self.pages.values():
             p.pack_forget()
         self.pages[nom].pack(fill="both", expand=True)
@@ -257,7 +278,7 @@ class Launcher:
         self.l_titre = tk.Label(hero, text="", bg=T.CARD, fg=T.TEXT, font=(T.FONT, 16, "bold"), anchor="w")
         self.l_titre.pack(fill="x")
         self.l_sous = tk.Label(hero, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 10), anchor="w",
-                               wraplength=540, justify="left")
+                               wraplength=T.px(540), justify="left")
         self.l_sous.pack(fill="x", pady=(4, 14))
         ligne = tk.Frame(hero, bg=T.CARD)
         ligne.pack(fill="x")
@@ -287,15 +308,15 @@ class Launcher:
             det = tk.Label(grille, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), anchor="w", width=46, justify="left")
             det.grid(row=i, column=2, sticky="w")
             self.lignes.append((ic, det))
-        self.barre = tk.Canvas(etapes, height=5, bg=T.CARD2, highlightthickness=0)
+        self.barre = tk.Canvas(etapes, height=T.px(5), bg=T.CARD2, highlightthickness=0)
         self.barre.pack(fill="x", pady=(10, 0))
-        self.barre_rect = self.barre.create_rectangle(0, 0, 0, 5, fill=T.AMBER, width=0)
+        self.barre_rect = self.barre.create_rectangle(0, 0, 0, T.px(5), fill=T.AMBER, width=0)
         self.txt = tk.Text(etapes, height=5, bg=T.BG, fg=T.MUTED, relief="flat", font=("Consolas", 8),
                            state="disabled", wrap="word", highlightthickness=0)
         self.details_ouverts = False
 
         self.l_annonce = tk.Label(p, text="", bg="#2a2108", fg=T.AMBER, font=(T.FONT, 10), anchor="w", justify="left",
-                                  wraplength=560, padx=14, pady=9)
+                                  wraplength=T.px(560), padx=14, pady=9)
         return p
 
     def basculer_details(self):
@@ -368,7 +389,7 @@ class Launcher:
         lic = T.carte(p, pad=16)
         lic.pack(fill="x", pady=(12, 0))
         tk.Label(lic, text="Clé d'accès", bg=T.CARD, fg=T.TEXT, font=(T.FONT, 11, "bold")).pack(anchor="w")
-        self.l_lic = tk.Label(lic, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 10), anchor="w", wraplength=520, justify="left")
+        self.l_lic = tk.Label(lic, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 10), anchor="w", wraplength=T.px(520), justify="left")
         self.l_lic.pack(anchor="w", pady=(2, 8))
         self.f_cle = tk.Frame(lic, bg=T.CARD)
         self.v_cle = tk.StringVar()
@@ -377,7 +398,7 @@ class Launcher:
         e.bind("<Return>", lambda ev: self.activer_cle())
         self.b_act = T.bouton(self.f_cle, "Activer", self.activer_cle, "primary")
         self.b_act.pack(side="left", padx=(8, 0))
-        self.l_cle_msg = tk.Label(lic, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), anchor="w", wraplength=520, justify="left")
+        self.l_cle_msg = tk.Label(lic, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), anchor="w", wraplength=T.px(520), justify="left")
         self.l_cle_msg.pack(anchor="w", pady=(6, 0))
 
         pw = T.carte(p, pad=16)
@@ -492,7 +513,6 @@ class Launcher:
         lignes = (
             ("Mode jeu", "OpenDoor s'ouvre dans une petite fenêtre toujours visible, pour ne pas gêner le jeu.", self.v_jeu),
             ("Lancer automatiquement", "Démarre OpenDoor dès que tout est prêt, sans cliquer.", self.v_auto),
-            ("Fermer le launcher après le lancement", "Libère l'écran une fois OpenDoor démarré.", self.v_fermer),
             ("Lancer en administrateur Windows", "Nécessaire si le jeu ignore les touches simulées. Windows demandera ton accord.", self.v_admin),
         )
         for i, (titre, aide, var) in enumerate(lignes):
@@ -501,7 +521,7 @@ class Launcher:
             txt = tk.Frame(l, bg=T.CARD)
             txt.pack(side="left", fill="x", expand=True)
             tk.Label(txt, text=titre, bg=T.CARD, fg=T.TEXT, font=(T.FONT, 11, "bold"), anchor="w").pack(anchor="w")
-            tk.Label(txt, text=aide, bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), anchor="w", wraplength=440,
+            tk.Label(txt, text=aide, bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), anchor="w", wraplength=T.px(440),
                      justify="left").pack(anchor="w")
             T.Interrupteur(l, var, self.sauver_prefs).pack(side="right", padx=(10, 0))
         return p
@@ -679,14 +699,15 @@ class Launcher:
 
     def progres(self, frac):
         w = self.barre.winfo_width() or 400
-        self.barre.coords(self.barre_rect, 0, 0, int(w * max(0.0, min(1.0, frac))), 5)
+        self.barre.coords(self.barre_rect, 0, 0, int(w * max(0.0, min(1.0, frac))), T.px(5))
 
     def fini(self, ctx):
         self.busy, self.ctx = False, ctx
         self.progres(1)
         self.maj_accueil()
-        if self.v_auto.get():
-            self.root.after(1000, self.lancer)
+        if self.v_auto.get() or self.auto_ouvrir:
+            self.auto_ouvrir = False
+            self.root.after(800, self.lancer)
 
     def echec(self, message):
         self.busy = False
@@ -700,17 +721,41 @@ class Launcher:
     def lancer(self):
         if not self.ctx or self.busy:
             return
+        if self.app is not None:
+            return self.aller("opendoor")
         self.sauver_prefs()
+        if self.v_admin.get() and core.IS_WIN and not core.is_admin():
+            try:        # on se relance en administrateur, puis OpenDoor s'ouvre tout seul
+                core.relancer_admin(["--ouvrir"])
+            except core.LauncherError as e:
+                self.erreur = str(e)
+                return self.maj_accueil()
+            return self.root.destroy()
         try:
-            core.launch_app(self.ctx["entry"], admin=self.v_admin.get(), name=self.info.get("name", ""),
-                            compact=self.v_jeu.get())
+            self.app = core.charger_appli(self.ctx["entry"], self.info.get("name", ""), self.v_jeu.get(),
+                                          self.pages["opendoor"], self.root)
         except core.LauncherError as e:
             self.erreur = str(e)
             return self.maj_accueil()
-        if self.v_fermer.get():
-            self.root.after(800, self.root.destroy)
-        else:
-            self.l_sous.config(text="OpenDoor est lancé ✔")
+        try:
+            self.pages["opendoor"].configure(bg=self.app_bg())
+        except Exception:
+            pass
+        ligne = self.nav["opendoor"][0]
+        ligne.pack(fill="x", pady=1, after=self.nav["accueil"][0])
+        self.aller("opendoor")
+        self.b_main.config(text="▶  Ouvrir OpenDoor")
+
+    def app_bg(self):
+        return sys.modules["opendoor_app"].T["bg"]
+
+    def quitter(self):
+        if self.app is not None:
+            try:
+                return self.app.fermer()
+            except Exception:
+                pass
+        self.root.destroy()
 
 
 def main():

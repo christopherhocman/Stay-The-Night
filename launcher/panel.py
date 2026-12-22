@@ -39,7 +39,7 @@ class AdminView(tk.Frame):
 
         self.f_msg = tk.Frame(self.corps, bg=T.CARD)
         tk.Label(self.f_msg, text="Message affiché à tous les utilisateurs sur l'écran d'accueil du launcher "
-                 "(laisse vide pour l'effacer).", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), wraplength=520,
+                 "(laisse vide pour l'effacer).", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), wraplength=T.px(520),
                  justify="left").pack(anchor="w")
         self.v_msg = tk.StringVar()
         T.champ(self.f_msg, self.v_msg, width=60).pack(anchor="w", pady=8)
@@ -48,7 +48,7 @@ class AdminView(tk.Frame):
         self.f_maj = tk.Frame(self.corps, bg=T.CARD)
         tk.Label(self.f_maj, text="Publier une nouvelle version d'OpenDoor : le dossier choisi doit contenir "
                  "auto_clicker_gui_v3.py. Tous les utilisateurs la reçoivent automatiquement.",
-                 bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), wraplength=520, justify="left").pack(anchor="w")
+                 bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), wraplength=T.px(520), justify="left").pack(anchor="w")
         self.v_ver, self.v_dos, self.v_tok = tk.StringVar(), tk.StringVar(value=core.APP_DIR), tk.StringVar()
         try:
             self.v_tok.set((core.load_license().get("admin_gh") or ""))
@@ -69,7 +69,7 @@ class AdminView(tk.Frame):
         self.barre = tk.Frame(self, bg=T.BG)
         self.barre.pack(fill="x", pady=(10, 0))
         self.l_msg = tk.Label(self, text="", bg=T.BG, fg=T.MUTED, font=(T.FONT, 9), anchor="w",
-                              wraplength=560, justify="left")
+                              wraplength=T.px(560), justify="left")
         self.l_msg.pack(fill="x", pady=(6, 0))
         self.onglet("comptes")
 

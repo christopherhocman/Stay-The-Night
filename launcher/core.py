@@ -16,7 +16,7 @@ import uuid
 import zipfile
 from datetime import date
 
-LAUNCHER_VERSION = "1.2.0"
+LAUNCHER_VERSION = "1.3.0"
 APP_NAME = "AutoAccept"
 IS_WIN = os.name == "nt"
 FROZEN = getattr(sys, "frozen", False)      # True quand on tourne dans OpenDoor.exe
@@ -381,6 +381,49 @@ def launch_app(entry, admin=False, name="", compact=False):
     log_file = open(os.path.join(USER_DIR, "app.log"), "a", encoding="utf-8")
     subprocess.Popen([prog] + args, cwd=USER_DIR, stdout=log_file, stderr=log_file,
                      creationflags=CREATE_NO_WINDOW)
+
+
+def is_admin():
+    if not IS_WIN:
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def relancer_admin(args):
+    """Relance ce programme avec les droits administrateur (Windows demande l'accord)."""
+    import ctypes
+    prog = sys.executable
+    params = " ".join(f'"{a}"' for a in ([] if FROZEN else [os.path.abspath(sys.argv[0])]) + list(args))
+    if ctypes.windll.shell32.ShellExecuteW(None, "runas", prog, params, os.getcwd(), 1) <= 32:
+        raise LauncherError("Le lancement en administrateur a été refusé.")
+
+
+def charger_appli(entry, name, compact, host, root):
+    """Charge l'appli OpenDoor DANS ce programme (même processus) et l'affiche dans le cadre `host`."""
+    script = os.path.join(APP_DIR, entry)
+    if not os.path.exists(script):
+        raise LauncherError(f"Fichier de l'appli introuvable : {entry}")
+    os.makedirs(USER_DIR, exist_ok=True)
+    _write_json(os.path.join(USER_DIR, "profil.json"), {"nom": name, "mode_jeu": bool(compact)})
+    os.environ["OPENDOOR_CONFIG_DIR"] = USER_DIR
+    os.chdir(USER_DIR)
+    if APP_DIR not in sys.path:
+        sys.path.insert(0, APP_DIR)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("opendoor_app", script)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["opendoor_app"] = mod
+    try:
+        spec.loader.exec_module(mod)
+        return mod.App(root, host=host)
+    except SystemExit:
+        raise LauncherError("L'appli a refusé de démarrer (bibliothèque manquante ?).")
+    except Exception as e:
+        raise LauncherError(f"L'appli n'a pas pu démarrer : {e}")
 
 
 # ---------------------- Enchaînement complet ----------------------

@@ -6,6 +6,11 @@ TEXT, MUTED = "#eceffd", "#8b94b8"
 AMBER, AMBER_D, VIOLET = "#ffb84d", "#e39b2e", "#8b6cff"
 GREEN, RED = "#4ade80", "#ff6b6b"
 FONT = "Segoe UI"
+K = 1.0                      # échelle d'affichage Windows (1.0 = 100 %)
+
+
+def px(n):
+    return int(round(n * K))
 
 GENRES = {   # fond, texte, survol
     "primary": (AMBER, "#1a1204", "#ffcb7a"),
@@ -56,7 +61,7 @@ def champ(parent, var, width=30, show="", mono=False):
 class Interrupteur(tk.Canvas):
     """Petit interrupteur on/off (style iOS)."""
     def __init__(self, parent, variable, command=None, bg=CARD):
-        super().__init__(parent, width=44, height=24, bg=bg, highlightthickness=0, cursor="hand2")
+        super().__init__(parent, width=px(44), height=px(24), bg=bg, highlightthickness=0, cursor="hand2")
         self.var, self.command = variable, command
         self.bind("<Button-1>", self.basculer)
         self.var.trace_add("write", lambda *a: self.dessiner())   # plusieurs interrupteurs sur la même option
@@ -77,3 +82,5 @@ class Interrupteur(tk.Canvas):
         self.create_rectangle(12, 0, 32, 24, fill=col, outline=col)
         x = 24 if on else 2
         self.create_oval(x, 2, x + 20, 22, fill="#1a1204" if on else TEXT, outline="")
+        if K != 1.0:
+            self.scale("all", 0, 0, K, K)

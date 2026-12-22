@@ -1,7 +1,7 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "download_url": "https://raw.githubusercontent.com/christopherhocman/Stay-The-Night/main/app.zip",
-  "sha256": "bf5da1bdf09bb766286b977bd44b48ebe7fdcc6c3df0627c41dac03f0e4acea8",
+  "sha256": "69c2b72e463d2d478e27ef79da5307430aa32a37093d7031e87bdb43821b83db",
   "entry": "auto_clicker_gui_v3.py",
   "message": "",
   "keys": {
