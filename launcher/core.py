@@ -354,13 +354,13 @@ def winget_install(package_id, log):
 
 
 # ---------------------- Lancement ----------------------
-def launch_app(entry, admin=False, name=""):
+def launch_app(entry, admin=False, name="", compact=False):
     script = os.path.join(APP_DIR, entry)
     if not os.path.exists(script):
         raise LauncherError(f"Fichier de l'appli introuvable : {entry}")
     os.makedirs(USER_DIR, exist_ok=True)
     try:    # nom affiché dans l'appli
-        _write_json(os.path.join(USER_DIR, "profil.json"), {"nom": name})
+        _write_json(os.path.join(USER_DIR, "profil.json"), {"nom": name, "mode_jeu": bool(compact)})
     except Exception:
         pass
     if FROZEN:
@@ -383,54 +383,35 @@ def launch_app(entry, admin=False, name=""):
 
 
 # ---------------------- Enchaînement complet ----------------------
-STEPS = ["Licence", "Mise à jour", "Python", "Bibliothèques", "Tesseract OCR"]
+STEPS = ["Compte", "Mise à jour", "Python", "Bibliothèques", "Tesseract OCR"]
+DEFAULT_AUTH_URL = "https://opendoor-auth.christopherhocman.workers.dev"
 
 
-def run_pipeline(key, cfg, report, log, progress, display_name="", server_checked=False):
-    """report(index, état, message) avec état dans run / ok / warn / err. Retourne un contexte."""
-    ctx = {"entry": DEFAULT_ENTRY, "name": "", "message": "", "offline": False}
+def auth_url_from(manifest):
+    return ((manifest or {}).get("auth_url") or DEFAULT_AUTH_URL).strip()
+
+
+def run_pipeline(cfg, report, log, progress, name="", offline=False):
+    """Prépare l'appli (mise à jour, Tesseract…). La licence a déjà été validée par le serveur de comptes.
+    report(index, état, message) avec état dans run / ok / warn / err. Retourne un contexte."""
+    ctx = {"entry": DEFAULT_ENTRY, "name": name, "message": "", "offline": offline}
     os.makedirs(DATA_DIR, exist_ok=True)
 
-    # 1) Licence
-    report(0, "run", "Vérification de la clé…")
+    # 1) Compte / licence (déjà vérifiés)
+    report(0, "warn" if offline else "ok", "Mode hors ligne" if offline else (f"Connecté : {name}" if name else "Compte vérifié"))
     url = cfg.get("manifest_url", "")
-    if not url or PLACEHOLDER in url:
-        raise LauncherError("Adresse du manifeste non configurée (voir launcher_config.json).")
-    mid = machine_id()
-    lic = load_license()
     manifest = None
     try:
-        manifest = fetch_manifest(url)
-    except Exception as e:
-        recent = lic.get("key") == key and time.time() - lic.get("last_ok", 0) < GRACE_DAYS * 86400
-        if not recent:
-            raise LauncherError(f"Impossible de joindre le serveur de licences ({e}).")
-        ctx["offline"] = True
-        ctx["name"] = lic.get("name", "")
-    if manifest is not None and server_checked:   # clé déjà validée par le serveur de comptes
-        save_license(key=key, last_ok=time.time())
-        ctx["message"] = manifest.get("message", "")
-        ctx["entry"] = manifest.get("entry", DEFAULT_ENTRY)
-        save_state(entry=ctx["entry"])
-    elif manifest is not None:
-        ok, msg, name = check_license(manifest, key, mid)
-        if not ok:
-            if msg == "Clé invalide.":
-                n = len(manifest.get("keys") or {})
-                msg += f"\n(Le serveur lu contient {n} clé(s), version {manifest.get('version', '?')} : {url})"
-            raise LauncherError(msg, relogin=True)
-        save_license(key=key, name=name, last_ok=time.time())
-        ctx["name"] = name
+        if url and PLACEHOLDER not in url:
+            manifest = fetch_manifest(url)
+    except Exception:
+        manifest = None
+    if manifest is not None:
         ctx["message"] = manifest.get("message", "")
         ctx["entry"] = manifest.get("entry", DEFAULT_ENTRY)
         save_state(entry=ctx["entry"])
     else:
         ctx["entry"] = load_state().get("entry", DEFAULT_ENTRY)
-    if display_name:
-        ctx["name"] = display_name
-    who = f" {ctx['name']}" if ctx["name"] else ""
-    report(0, "warn" if ctx["offline"] else "ok",
-           "Mode hors ligne" if ctx["offline"] else f"Bienvenue{who}")
 
     # 2) Mise à jour
     report(1, "run", "Recherche de mises à jour…")

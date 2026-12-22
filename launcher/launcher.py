@@ -1,6 +1,6 @@
 """
-OpenDoor - Launcher : connexion par clé, mises à jour, installation automatique
-de tout ce qu'il faut (Python, bibliothèques, Tesseract), puis lancement de l'appli.
+OpenDoor - Launcher : compte (connexion / inscription), clé d'accès, mises à jour,
+administration, puis lancement de l'appli (en mode normal ou en « mode jeu » compact).
 """
 import queue
 import threading
@@ -9,14 +9,11 @@ import tkinter as tk
 
 import core
 import panel
+import theme as T
 
-BG, CARD, CARD2, BORDER = "#12141a", "#1c1f29", "#262a37", "#343a4d"
-TEXT, MUTED = "#e8eaf0", "#8a91a5"
-ACCENT, GREEN, RED, ORANGE = "#5b8cff", "#2ecc71", "#ff5c5c", "#ffb347"
-FONT = "Segoe UI"
-
-ICONES = {"wait": ("○", MUTED), "run": ("◔", ACCENT), "ok": ("✔", GREEN),
-          "warn": ("⚠", ORANGE), "err": ("✘", RED)}
+ICONES = {"wait": ("○", T.MUTED), "run": ("◔", T.AMBER), "ok": ("✔", T.GREEN),
+          "warn": ("⚠", T.AMBER), "err": ("✘", T.RED)}
+PREFS = {"admin": False, "auto": False, "jeu": False, "fermer": True}
 
 
 class Launcher:
@@ -24,234 +21,404 @@ class Launcher:
         self.root = root
         self.cfg = core.load_launcher_config()
         self.q = queue.Queue()
-        self.ctx = None
-        self.busy = False
-        self.etape = None
         self.lic = core.load_license()
         self.mid = core.machine_id()
+        self.auth_url = core.DEFAULT_AUTH_URL
+        self.acc, self.info = {}, {}
+        self.ctx, self.busy, self.etape, self.erreur = None, False, None, ""
         self.pw_tmp = ""
-        self.compte_nom = ""
+        self.mode_auth = "login"
+        self.page = "accueil"
 
         root.title("OpenDoor — Launcher")
+        root.configure(bg=T.BG)
+        root.resizable(False, False)
         ico = core.asset("OpenDoor.ico")
         if ico:
             try:
                 root.iconbitmap(ico)
             except Exception:
                 pass
-        root.configure(bg=BG)
-        root.resizable(False, False)
-        self.construire()
-        root.protocol("WM_DELETE_WINDOW", root.destroy)
-        self.poll()
-
-        self.auth_url = ""
-        self.l_sous.config(text="Connexion au serveur…")
-        threading.Thread(target=self.detecter_mode, daemon=True).start()
-
-    # ---------- Construction ----------
-    def construire(self):
-        main = tk.Frame(self.root, bg=BG, padx=18, pady=16)
-        main.pack(fill="both", expand=True)
-
-        tete = tk.Frame(main, bg=BG)
-        tete.pack(fill="x")
         self.logo = None
         png = core.asset("OpenDoor_logo.png")
         if png:
             try:
                 self.logo = tk.PhotoImage(file=png)
-                tk.Label(tete, image=self.logo, bg=BG).pack(side="left", padx=(0, 12))
             except Exception:
                 self.logo = None
-        bloc = tk.Frame(tete, bg=BG)
-        bloc.pack(side="left")
-        tk.Label(bloc, text="OpenDoor", bg=BG, fg=TEXT, font=(FONT, 20, "bold")).pack(anchor="w")
-        self.l_sous = tk.Label(bloc, text=f"Entre ta clé pour commencer · v{core.LAUNCHER_VERSION}",
-                               bg=BG, fg=MUTED, font=(FONT, 9))
-        self.l_sous.pack(anchor="w")
+        self.centrer(860, 580)
 
-        # --- écran de connexion
-        self.f_login = tk.Frame(main, bg=CARD, padx=16, pady=14)
-        tk.Label(self.f_login, text="Clé d'accès", bg=CARD, fg=TEXT, font=(FONT, 10, "bold")
-                 ).pack(anchor="w")
-        self.v_key = tk.StringVar()
-        self.e_key = tk.Entry(self.f_login, textvariable=self.v_key, width=34, bg=CARD2, fg=TEXT,
-                              insertbackground=TEXT, relief="flat", font=("Consolas", 12),
-                              highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT)
-        self.e_key.pack(anchor="w", pady=(4, 0), ipady=4)
-        self.e_key.bind("<Return>", lambda e: self.connexion())
-        tk.Label(self.f_login, text="Format : XXXX-XXXX-XXXX-XXXX (donnée par l'administrateur)",
-                 bg=CARD, fg=MUTED, font=(FONT, 8)).pack(anchor="w", pady=(2, 10))
-        tk.Label(self.f_login, text="Ton nom (facultatif)", bg=CARD, fg=TEXT,
-                 font=(FONT, 10, "bold")).pack(anchor="w")
-        self.v_nom = tk.StringVar(value=self.lic.get("display_name", ""))
-        self.e_nom = tk.Entry(self.f_login, textvariable=self.v_nom, width=34, bg=CARD2, fg=TEXT,
-                              insertbackground=TEXT, relief="flat", font=(FONT, 11),
-                              highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT)
-        self.e_nom.pack(anchor="w", pady=(4, 0), ipady=4)
-        self.e_nom.bind("<Return>", lambda e: self.connexion())
-        tk.Label(self.f_login, text="S'affichera dans OpenDoor. Laisse vide pour rester anonyme.",
-                 bg=CARD, fg=MUTED, font=(FONT, 8)).pack(anchor="w", pady=(2, 8))
-        self.l_err = tk.Label(self.f_login, text="", bg=CARD, fg=RED, font=(FONT, 9),
-                              wraplength=380, justify="left")
-        self.l_err.pack(anchor="w")
+        o = dict(PREFS)
+        o.update(self.lic.get("opts") or {})
+        self.v_admin, self.v_auto = tk.BooleanVar(value=o["admin"]), tk.BooleanVar(value=o["auto"])
+        self.v_jeu, self.v_fermer = tk.BooleanVar(value=o["jeu"]), tk.BooleanVar(value=o["fermer"])
 
-        mid = tk.Frame(self.f_login, bg=CARD)
-        mid.pack(anchor="w", pady=(6, 0))
-        tk.Label(mid, text="Identifiant de ce PC :", bg=CARD, fg=MUTED, font=(FONT, 8)).pack(side="left")
-        tk.Label(mid, text=self.mid, bg=CARD, fg=TEXT, font=("Consolas", 9)).pack(side="left", padx=6)
-        self.b_copy = self.bouton(mid, "Copier", self.copier_id, CARD2, TEXT, BORDER, pad=(8, 2))
-        self.b_copy.pack(side="left")
-        self.b_conn = self.bouton(self.f_login, "Entrer  ▶", self.connexion, ACCENT, "white",
-                                  "#7aa2ff", bold=True)
-        self.b_conn.pack(fill="x", pady=(12, 0))
+        self.f_load = self.construire_chargement()
+        self.f_auth = self.construire_auth()
+        self.f_chg = self.construire_changement()
+        self.f_hub = self.construire_hub()
+        self.afficher("load")
+        root.protocol("WM_DELETE_WINDOW", root.destroy)
+        self.poll()
+        threading.Thread(target=self.initialiser, daemon=True).start()
 
-        # --- écran compte (connexion / inscription)
-        self.f_acc = tk.Frame(main, bg=CARD, padx=16, pady=14)
-        self.mode_acc = "login"
-        onglets = tk.Frame(self.f_acc, bg=CARD)
-        onglets.pack(fill="x")
-        self.b_t_login = self.bouton(onglets, "Connexion", lambda: self.basculer("login"), ACCENT, "white", "#7aa2ff", bold=True)
-        self.b_t_login.pack(side="left", fill="x", expand=True)
-        self.b_t_reg = self.bouton(onglets, "Inscription", lambda: self.basculer("register"), CARD2, TEXT, BORDER)
-        self.b_t_reg.pack(side="left", fill="x", expand=True, padx=(6, 0))
-        self.v_user, self.v_pw, self.v_pw2, self.v_ckey = (tk.StringVar() for _ in range(4))
-        self.champs = {}
+    # ================= utilitaires =================
+    def centrer(self, w, h):
+        try:
+            x = (self.root.winfo_screenwidth() - w) // 2
+            y = max(20, (self.root.winfo_screenheight() - h) // 3)
+            self.root.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            self.root.geometry(f"{w}x{h}")
 
-        def champ(cle, titre, var, show="", mono=False):
-            f = tk.Frame(self.f_acc, bg=CARD)
-            tk.Label(f, text=titre, bg=CARD, fg=TEXT, font=(FONT, 10, "bold")).pack(anchor="w")
-            e = tk.Entry(f, textvariable=var, width=34, show=show, bg=CARD2, fg=TEXT, insertbackground=TEXT,
-                         relief="flat", font=("Consolas", 12) if mono else (FONT, 11),
-                         highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT)
-            e.pack(anchor="w", pady=(4, 0), ipady=4)
-            e.bind("<Return>", lambda ev: self.valider_compte())
-            self.champs[cle] = (f, e)
-
-        champ("user", "Nom d'utilisateur", self.v_user)
-        champ("pw", "Mot de passe", self.v_pw, show="•")
-        champ("pw2", "Confirme le mot de passe", self.v_pw2, show="•")
-        champ("key", "Clé d'accès (donnée par l'administrateur)", self.v_ckey, mono=True)
-        self.l_err_acc = tk.Label(self.f_acc, text="", bg=CARD, fg=RED, font=(FONT, 9), wraplength=380, justify="left")
-        self.l_err_acc.pack(side="bottom", anchor="w")
-        self.b_valider = self.bouton(self.f_acc, "Entrer  ▶", self.valider_compte, ACCENT, "white", "#7aa2ff", bold=True)
-        self.b_valider.pack(side="bottom", fill="x", pady=(12, 6))
-
-        # --- écran nouveau mot de passe (après un reset par l'administrateur)
-        self.f_chg = tk.Frame(main, bg=CARD, padx=16, pady=14)
-        tk.Label(self.f_chg, text="Choisis un nouveau mot de passe", bg=CARD, fg=TEXT,
-                 font=(FONT, 11, "bold")).pack(anchor="w")
-        tk.Label(self.f_chg, text="Ton mot de passe a été réinitialisé par l'administrateur.", bg=CARD, fg=MUTED,
-                 font=(FONT, 9)).pack(anchor="w", pady=(0, 8))
-        self.v_n1, self.v_n2 = tk.StringVar(), tk.StringVar()
-        for var in (self.v_n1, self.v_n2):
-            e = tk.Entry(self.f_chg, textvariable=var, width=34, show="•", bg=CARD2, fg=TEXT, insertbackground=TEXT,
-                         relief="flat", font=(FONT, 11), highlightthickness=1, highlightbackground=BORDER,
-                         highlightcolor=ACCENT)
-            e.pack(anchor="w", pady=(0, 6), ipady=4)
-            e.bind("<Return>", lambda ev: self.valider_changement())
-        self.l_err_chg = tk.Label(self.f_chg, text="", bg=CARD, fg=RED, font=(FONT, 9), wraplength=380, justify="left")
-        self.l_err_chg.pack(anchor="w")
-        self.bouton(self.f_chg, "Enregistrer  ▶", self.valider_changement, ACCENT, "white", "#7aa2ff",
-                    bold=True).pack(fill="x", pady=(8, 0))
-
-        # --- écran de progression
-        self.f_prog = tk.Frame(main, bg=CARD, padx=16, pady=14)
-        self.l_bienv = tk.Label(self.f_prog, text="", bg=CARD, fg=TEXT, font=(FONT, 11, "bold"))
-        self.l_bienv.pack(anchor="w")
-        self.lignes = []
-        grille = tk.Frame(self.f_prog, bg=CARD)
-        grille.pack(fill="x", pady=(8, 0))
-        for i, nom in enumerate(core.STEPS):
-            ic = tk.Label(grille, text="○", bg=CARD, fg=MUTED, font=(FONT, 11, "bold"), width=2)
-            ic.grid(row=i, column=0, sticky="w", pady=2)
-            tk.Label(grille, text=nom, bg=CARD, fg=TEXT, font=(FONT, 10), width=14, anchor="w"
-                     ).grid(row=i, column=1, sticky="w")
-            det = tk.Label(grille, text="", bg=CARD, fg=MUTED, font=(FONT, 9), anchor="w",
-                           width=44, justify="left")
-            det.grid(row=i, column=2, sticky="w")
-            self.lignes.append((ic, det))
-
-        self.barre = tk.Canvas(self.f_prog, height=6, bg=CARD2, highlightthickness=0)
-        self.barre.pack(fill="x", pady=(10, 0))
-        self.barre_rect = self.barre.create_rectangle(0, 0, 0, 6, fill=ACCENT, width=0)
-
-        self.txt = tk.Text(self.f_prog, height=5, width=64, bg=BG, fg=MUTED, relief="flat",
-                           font=("Consolas", 8), state="disabled", wrap="word", highlightthickness=0)
-        self.txt.pack(fill="x", pady=(10, 0))
-
-        self.l_msg = tk.Label(self.f_prog, text="", bg=CARD, fg=ORANGE, font=(FONT, 9),
-                              wraplength=420, justify="left")
-        self.l_msg.pack(anchor="w", pady=(6, 0))
-
-        opts = tk.Frame(self.f_prog, bg=CARD)
-        opts.pack(fill="x", pady=(8, 0))
-        self.v_admin = tk.BooleanVar(value=self.lic.get("admin", False))
-        self.v_auto = tk.BooleanVar(value=self.lic.get("auto", True))
-        for texte, var in (("Lancer en administrateur", self.v_admin),
-                           ("Lancer automatiquement quand tout est prêt", self.v_auto)):
-            tk.Checkbutton(opts, text=texte, variable=var, bg=CARD, fg=TEXT, selectcolor=CARD2,
-                           activebackground=CARD, activeforeground=TEXT, bd=0, highlightthickness=0,
-                           font=(FONT, 9), anchor="w", command=self.sauver_prefs).pack(anchor="w")
-
-        bas = tk.Frame(self.f_prog, bg=CARD)
-        bas.pack(fill="x", pady=(10, 0))
-        self.b_play = self.bouton(bas, "▶  Lancer OpenDoor", self.lancer, GREEN, "#08210f",
-                                  "#52e08a", bold=True)
-        self.b_play.pack(side="left", fill="x", expand=True)
-        self.b_play.config(state="disabled", bg=CARD2, fg=MUTED)
-        self.b_retry = self.bouton(bas, "Réessayer", self.reessayer, CARD2, TEXT, BORDER)
-        self.b_cle = self.bouton(bas, "Changer de compte / de clé", self.changer_cle, CARD2, TEXT, BORDER)
-        self.b_cle.pack(side="left", padx=(6, 0))
-        self.b_admin = self.bouton(bas, "⚙ Administration", self.ouvrir_admin, CARD2, ORANGE, BORDER)
-
-    def bouton(self, parent, texte, cmd, bg, fg, hover, bold=False, pad=(14, 8)):
-        b = tk.Button(parent, text=texte, command=cmd, bg=bg, fg=fg, activebackground=hover,
-                      activeforeground=fg, relief="flat", bd=0, padx=pad[0], pady=pad[1],
-                      cursor="hand2", font=(FONT, 10, "bold" if bold else "normal"))
-        b.bind("<Enter>", lambda e: b["state"] != "disabled" and b.config(bg=hover))
-        b.bind("<Leave>", lambda e: b["state"] != "disabled" and b.config(bg=bg))
-        b._bg = bg
-        return b
-
-    # ---------- Navigation ----------
-    def cacher_tout(self):
-        for f in (self.f_login, self.f_acc, self.f_chg, self.f_prog):
+    def afficher(self, nom):
+        for f in (self.f_load, self.f_auth, self.f_chg, self.f_hub):
             f.pack_forget()
+        {"load": self.f_load, "auth": self.f_auth, "chg": self.f_chg, "hub": self.f_hub}[nom].pack(fill="both", expand=True)
 
-    def afficher_login(self, erreur=""):
-        if self.auth_url:
-            return self.afficher_compte(erreur)
-        self.cacher_tout()
-        self.l_sous.config(text=f"Entre ta clé pour commencer · v{core.LAUNCHER_VERSION}")
-        self.f_login.pack(fill="x", pady=(14, 0))
-        self.l_err.config(text=erreur)
-        self.e_key.focus_set()
+    def logo_tk(self, reduit=1):
+        if not self.logo:
+            return None
+        return self.logo.subsample(reduit, reduit) if reduit > 1 else self.logo
 
-    def afficher_compte(self, erreur=""):
-        self.cacher_tout()
-        self.l_sous.config(text="Connecte-toi ou crée ton compte")
-        self.f_acc.pack(fill="x", pady=(14, 0))
-        self.basculer(self.mode_acc)
-        self.l_err_acc.config(text=erreur)
+    def marque(self, parent, taille=1, bg=None, grand=False):
+        f = tk.Frame(parent, bg=bg or T.BG)
+        img = self.logo_tk(taille)
+        if img:
+            lab = tk.Label(f, image=img, bg=bg or T.BG)
+            lab.image = img
+            lab.pack(side="left", padx=(0, 10))
+        tk.Label(f, text="OpenDoor", bg=bg or T.BG, fg=T.TEXT, font=(T.FONT, 22 if grand else 15, "bold")).pack(side="left")
+        return f
+
+    def requete(self, chemin, corps, cb, admin=False):
+        """Appel au serveur de comptes en arrière-plan ; cb(reponse) est exécuté dans la fenêtre."""
+        corps = dict(corps)
+        if admin:
+            corps["auth"] = {"username": self.acc.get("username", ""), "token": self.acc.get("token", "")}
+
+        def travail():
+            self.q.put(("cb", cb, core.auth_call(self.auth_url, chemin, corps)))
+        threading.Thread(target=travail, daemon=True).start()
+
+    def sauver_prefs(self):
+        try:
+            core.save_license(opts={"admin": self.v_admin.get(), "auto": self.v_auto.get(),
+                                    "jeu": self.v_jeu.get(), "fermer": self.v_fermer.get()})
+        except Exception:
+            pass
+
+    # ================= écrans plein cadre =================
+    def construire_chargement(self):
+        f = tk.Frame(self.root, bg=T.BG)
+        centre = tk.Frame(f, bg=T.BG)
+        centre.place(relx=0.5, rely=0.45, anchor="center")
+        self.marque(centre, grand=True).pack()
+        self.l_load = tk.Label(centre, text="Connexion au serveur…", bg=T.BG, fg=T.MUTED, font=(T.FONT, 10))
+        self.l_load.pack(pady=(12, 0))
+        return f
+
+    def construire_auth(self):
+        f = tk.Frame(self.root, bg=T.BG)
+        centre = tk.Frame(f, bg=T.BG)
+        centre.place(relx=0.5, rely=0.5, anchor="center")
+        self.marque(centre, grand=True).pack(pady=(0, 16))
+        carte = T.carte(centre, pad=22)
+        carte.pack()
+        onglets = tk.Frame(carte, bg=T.CARD)
+        onglets.pack(fill="x")
+        self.b_t_login = T.bouton(onglets, "Connexion", lambda: self.basculer("login"), "primary", small=True)
+        self.b_t_login.pack(side="left", fill="x", expand=True)
+        self.b_t_reg = T.bouton(onglets, "Inscription", lambda: self.basculer("register"), "ghost", small=True)
+        self.b_t_reg.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        self.v_user, self.v_pw, self.v_pw2 = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        self.champs = {}
+        for cle, titre, var, show in (("user", "Nom d'utilisateur", self.v_user, ""),
+                                      ("pw", "Mot de passe", self.v_pw, "•"),
+                                      ("pw2", "Confirme le mot de passe", self.v_pw2, "•")):
+            bloc = tk.Frame(carte, bg=T.CARD)
+            tk.Label(bloc, text=titre, bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9, "bold")).pack(anchor="w")
+            e = T.champ(bloc, var, width=32, show=show)
+            e.pack(anchor="w", pady=(3, 0), ipady=4)
+            e.bind("<Return>", lambda ev: self.valider_auth())
+            self.champs[cle] = (bloc, e)
+        self.l_err_auth = tk.Label(carte, text="", bg=T.CARD, fg=T.RED, font=(T.FONT, 9), wraplength=300, justify="left")
+        self.b_auth = T.bouton(carte, "Entrer  ▶", self.valider_auth, "primary")
+        self.l_note_auth = tk.Label(carte, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 8), wraplength=300, justify="left")
+        self.basculer("login")
+        return f
 
     def basculer(self, mode):
-        self.mode_acc = mode
-        actif = mode == "login"
-        self.b_t_login.config(bg=ACCENT if actif else CARD2, fg="white" if actif else TEXT)
-        self.b_t_reg.config(bg=CARD2 if actif else ACCENT, fg=TEXT if actif else "white")
-        for cle, (f, e) in self.champs.items():
-            f.pack_forget()
-        ordre = ["user", "pw"] if actif else ["user", "pw", "pw2", "key"]
-        for cle in ordre:
+        self.mode_auth = mode
+        T.style_bouton(self.b_t_login, "primary" if mode == "login" else "ghost")
+        T.style_bouton(self.b_t_reg, "primary" if mode == "register" else "ghost")
+        for w in (self.l_err_auth, self.b_auth, self.l_note_auth):
+            w.pack_forget()
+        for bloc, _ in self.champs.values():
+            bloc.pack_forget()
+        for cle in (["user", "pw"] if mode == "login" else ["user", "pw", "pw2"]):
             self.champs[cle][0].pack(anchor="w", pady=(10, 0))
-        self.l_err_acc.config(text="")
+        self.l_err_auth.config(text="")
+        self.l_err_auth.pack(anchor="w", pady=(8, 0))
+        self.b_auth.pack(fill="x", pady=(6, 0))
+        self.l_note_auth.config(text="" if mode == "login" else "Ta clé d'accès s'entre ensuite dans l'onglet « Compte ».")
+        self.l_note_auth.pack(anchor="w", pady=(8, 0))
         self.champs["user"][1].focus_set()
 
-    def afficher_progression(self):
-        self.cacher_tout()
-        self.f_prog.pack(fill="x", pady=(14, 0))
+    def construire_changement(self):
+        f = tk.Frame(self.root, bg=T.BG)
+        centre = tk.Frame(f, bg=T.BG)
+        centre.place(relx=0.5, rely=0.5, anchor="center")
+        self.marque(centre, grand=True).pack(pady=(0, 16))
+        carte = T.carte(centre, pad=22)
+        carte.pack()
+        tk.Label(carte, text="Choisis un nouveau mot de passe", bg=T.CARD, fg=T.TEXT, font=(T.FONT, 12, "bold")).pack(anchor="w")
+        tk.Label(carte, text="Ton mot de passe a été réinitialisé par l'administrateur.", bg=T.CARD, fg=T.MUTED,
+                 font=(T.FONT, 9)).pack(anchor="w", pady=(0, 8))
+        self.v_n1, self.v_n2 = tk.StringVar(), tk.StringVar()
+        for var in (self.v_n1, self.v_n2):
+            e = T.champ(carte, var, width=32, show="•")
+            e.pack(anchor="w", pady=(0, 6), ipady=4)
+            e.bind("<Return>", lambda ev: self.valider_changement_force())
+        self.l_err_chg = tk.Label(carte, text="", bg=T.CARD, fg=T.RED, font=(T.FONT, 9), wraplength=300, justify="left")
+        self.l_err_chg.pack(anchor="w")
+        T.bouton(carte, "Enregistrer  ▶", self.valider_changement_force, "primary").pack(fill="x", pady=(8, 0))
+        return f
+
+    # ================= hub (barre latérale + pages) =================
+    def construire_hub(self):
+        f = tk.Frame(self.root, bg=T.BG)
+        side = tk.Frame(f, bg=T.SIDE, width=210)
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        self.marque(side, taille=2, bg=T.SIDE).pack(anchor="w", padx=18, pady=(20, 22))
+        self.nav = {}
+        for cle, texte in (("accueil", "Accueil"), ("compte", "Compte"), ("admin", "Administration"), ("reglages", "Réglages")):
+            ligne = tk.Frame(side, bg=T.SIDE, cursor="hand2")
+            barre = tk.Frame(ligne, bg=T.SIDE, width=3)
+            barre.pack(side="left", fill="y")
+            lab = tk.Label(ligne, text=texte, bg=T.SIDE, fg=T.MUTED, font=(T.FONT, 11), anchor="w", padx=16, pady=9,
+                           cursor="hand2")
+            lab.pack(side="left", fill="x", expand=True)
+            for w in (ligne, lab):
+                w.bind("<Button-1>", lambda e, c=cle: self.aller(c))
+            self.nav[cle] = (ligne, barre, lab)
+            ligne.pack(fill="x", pady=1)
+        pied = tk.Frame(side, bg=T.SIDE)
+        pied.pack(side="bottom", fill="x", padx=18, pady=14)
+        self.l_pied_nom = tk.Label(pied, text="", bg=T.SIDE, fg=T.TEXT, font=(T.FONT, 10, "bold"), anchor="w")
+        self.l_pied_nom.pack(fill="x")
+        tk.Label(pied, text=f"Launcher v{core.LAUNCHER_VERSION}", bg=T.SIDE, fg=T.MUTED, font=(T.FONT, 8),
+                 anchor="w").pack(fill="x")
+
+        tk.Frame(f, bg=T.BORDER, width=1).pack(side="left", fill="y")
+        self.zone = tk.Frame(f, bg=T.BG, padx=26, pady=22)
+        self.zone.pack(side="left", fill="both", expand=True)
+        self.pages = {
+            "accueil": self.page_accueil(self.zone),
+            "compte": self.page_compte(self.zone),
+            "admin": panel.AdminView(self.zone, self),
+            "reglages": self.page_reglages(self.zone),
+        }
+        return f
+
+    def entete(self, parent, titre, pill=False):
+        h = tk.Frame(parent, bg=T.BG)
+        h.pack(fill="x", pady=(0, 14))
+        tk.Label(h, text=titre, bg=T.BG, fg=T.TEXT, font=(T.FONT, 20, "bold")).pack(side="left")
+        if pill:
+            self.l_pill = tk.Label(h, text="", font=(T.FONT, 9, "bold"), padx=12, pady=4)
+            self.l_pill.pack(side="right")
+        return h
+
+    def aller(self, nom):
+        if nom == "admin" and self.info.get("role") != "admin":
+            return
+        self.page = nom
+        for p in self.pages.values():
+            p.pack_forget()
+        self.pages[nom].pack(fill="both", expand=True)
+        for cle, (ligne, barre, lab) in self.nav.items():
+            actif = cle == nom
+            bg = T.CARD2 if actif else T.SIDE
+            ligne.config(bg=bg)
+            lab.config(bg=bg, fg=T.AMBER if actif else T.MUTED, font=(T.FONT, 11, "bold" if actif else "normal"))
+            barre.config(bg=T.AMBER if actif else bg)
+        if nom == "admin":
+            self.pages["admin"].actualiser()
+
+    # ---------- Accueil ----------
+    def page_accueil(self, parent):
+        p = tk.Frame(parent, bg=T.BG)
+        self.entete(p, "Accueil", pill=True)
+
+        hero = T.carte(p, pad=20)
+        hero.pack(fill="x")
+        self.l_titre = tk.Label(hero, text="", bg=T.CARD, fg=T.TEXT, font=(T.FONT, 16, "bold"), anchor="w")
+        self.l_titre.pack(fill="x")
+        self.l_sous = tk.Label(hero, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 10), anchor="w",
+                               wraplength=540, justify="left")
+        self.l_sous.pack(fill="x", pady=(4, 14))
+        ligne = tk.Frame(hero, bg=T.CARD)
+        ligne.pack(fill="x")
+        self.b_main = T.bouton(ligne, "", lambda: None, "primary", big=True)
+        self.b_main.pack(side="left")
+        jeu = tk.Frame(ligne, bg=T.CARD)
+        jeu.pack(side="right")
+        tk.Label(jeu, text="Mode jeu", bg=T.CARD, fg=T.TEXT, font=(T.FONT, 10, "bold")).pack(anchor="e")
+        tk.Label(jeu, text="fenêtre compacte", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 8)).pack(anchor="e")
+        T.Interrupteur(ligne, self.v_jeu, self.sauver_prefs).pack(side="right", padx=(0, 12))
+
+        etapes = T.carte(p, pad=16)
+        etapes.pack(fill="x", pady=(12, 0))
+        tete = tk.Frame(etapes, bg=T.CARD)
+        tete.pack(fill="x")
+        tk.Label(tete, text="Préparation", bg=T.CARD, fg=T.TEXT, font=(T.FONT, 11, "bold")).pack(side="left")
+        self.b_details = tk.Label(tete, text="Détails", bg=T.CARD, fg=T.AMBER, font=(T.FONT, 9, "underline"), cursor="hand2")
+        self.b_details.pack(side="right")
+        self.b_details.bind("<Button-1>", lambda e: self.basculer_details())
+        self.lignes = []
+        grille = tk.Frame(etapes, bg=T.CARD)
+        grille.pack(fill="x", pady=(8, 0))
+        for i, nom in enumerate(core.STEPS):
+            ic = tk.Label(grille, text="○", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 11, "bold"), width=2)
+            ic.grid(row=i, column=0, sticky="w", pady=1)
+            tk.Label(grille, text=nom, bg=T.CARD, fg=T.TEXT, font=(T.FONT, 10), width=14, anchor="w").grid(row=i, column=1, sticky="w")
+            det = tk.Label(grille, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), anchor="w", width=46, justify="left")
+            det.grid(row=i, column=2, sticky="w")
+            self.lignes.append((ic, det))
+        self.barre = tk.Canvas(etapes, height=5, bg=T.CARD2, highlightthickness=0)
+        self.barre.pack(fill="x", pady=(10, 0))
+        self.barre_rect = self.barre.create_rectangle(0, 0, 0, 5, fill=T.AMBER, width=0)
+        self.txt = tk.Text(etapes, height=5, bg=T.BG, fg=T.MUTED, relief="flat", font=("Consolas", 8),
+                           state="disabled", wrap="word", highlightthickness=0)
+        self.details_ouverts = False
+
+        self.l_annonce = tk.Label(p, text="", bg="#2a2108", fg=T.AMBER, font=(T.FONT, 10), anchor="w", justify="left",
+                                  wraplength=560, padx=14, pady=9)
+        return p
+
+    def basculer_details(self):
+        self.details_ouverts = not self.details_ouverts
+        if self.details_ouverts:
+            self.txt.pack(fill="x", pady=(10, 0))
+        else:
+            self.txt.pack_forget()
+
+    def maj_accueil(self):
+        nom = self.info.get("name", "")
+        lic = bool(self.info.get("licensed"))
+        msg = self.info.get("message", "") or (self.ctx or {}).get("message", "")
+        if msg:
+            self.l_annonce.config(text="📢  " + msg)
+            self.l_annonce.pack(fill="x", pady=(12, 0))
+        else:
+            self.l_annonce.pack_forget()
+        if not lic:
+            pill, col = "Clé requise", T.RED
+            self.l_titre.config(text="Une clé d'accès est nécessaire")
+            self.l_sous.config(text=self.info.get("license_message") or "Entre ta clé dans l'onglet Compte pour débloquer OpenDoor.")
+            self.b_main.config(text="Saisir ma clé  →", command=lambda: self.aller("compte"))
+            T.activer(self.b_main, True, "primary")
+        elif self.erreur:
+            pill, col = "Problème", T.RED
+            self.l_titre.config(text="Une étape a échoué")
+            self.l_sous.config(text=self.erreur)
+            self.b_main.config(text="↻  Réessayer", command=self.demarrer)
+            T.activer(self.b_main, True, "ghost")
+        elif self.busy or not self.ctx:
+            pill, col = "Préparation…", T.AMBER
+            self.l_titre.config(text=f"Bonjour {nom}" if nom else "Bonjour")
+            self.l_sous.config(text="Je vérifie les mises à jour d'OpenDoor…")
+            self.b_main.config(text="▶  Lancer OpenDoor")
+            T.activer(self.b_main, False)
+        else:
+            pill, col = "Prêt", T.GREEN
+            self.l_titre.config(text=f"Bonjour {nom}" if nom else "Bonjour")
+            self.l_sous.config(text=f"Tout est prêt · appli v{self.ctx.get('version', '?')}"
+                               + ("  ·  mode hors ligne" if self.ctx.get("offline") else ""))
+            self.b_main.config(text="▶  Lancer OpenDoor", command=self.lancer)
+            T.activer(self.b_main, True, "primary")
+        self.l_pill.config(text="●  " + pill, fg=col, bg=T.CARD2)
+
+    # ---------- Compte ----------
+    def page_compte(self, parent):
+        p = tk.Frame(parent, bg=T.BG)
+        self.entete(p, "Compte")
+
+        id_ = T.carte(p, pad=16)
+        id_.pack(fill="x")
+        ligne = tk.Frame(id_, bg=T.CARD)
+        ligne.pack(fill="x")
+        self.l_avatar = tk.Label(ligne, text="?", bg=T.VIOLET, fg="white", font=(T.FONT, 16, "bold"), width=3, pady=6)
+        self.l_avatar.pack(side="left")
+        bloc = tk.Frame(ligne, bg=T.CARD)
+        bloc.pack(side="left", padx=14)
+        self.l_cnom = tk.Label(bloc, text="", bg=T.CARD, fg=T.TEXT, font=(T.FONT, 14, "bold"), anchor="w")
+        self.l_cnom.pack(anchor="w")
+        self.l_crole = tk.Label(bloc, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), anchor="w")
+        self.l_crole.pack(anchor="w")
+        pc = tk.Frame(id_, bg=T.CARD)
+        pc.pack(fill="x", pady=(10, 0))
+        tk.Label(pc, text="Identifiant de ce PC :", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9)).pack(side="left")
+        tk.Label(pc, text=self.mid, bg=T.CARD, fg=T.TEXT, font=("Consolas", 10)).pack(side="left", padx=8)
+        self.b_copy = T.bouton(pc, "Copier", self.copier_id, "ghost", small=True)
+        self.b_copy.pack(side="left")
+
+        lic = T.carte(p, pad=16)
+        lic.pack(fill="x", pady=(12, 0))
+        tk.Label(lic, text="Clé d'accès", bg=T.CARD, fg=T.TEXT, font=(T.FONT, 11, "bold")).pack(anchor="w")
+        self.l_lic = tk.Label(lic, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 10), anchor="w", wraplength=520, justify="left")
+        self.l_lic.pack(anchor="w", pady=(2, 8))
+        self.f_cle = tk.Frame(lic, bg=T.CARD)
+        self.v_cle = tk.StringVar()
+        e = T.champ(self.f_cle, self.v_cle, width=26, mono=True)
+        e.pack(side="left", ipady=4)
+        e.bind("<Return>", lambda ev: self.activer_cle())
+        self.b_act = T.bouton(self.f_cle, "Activer", self.activer_cle, "primary")
+        self.b_act.pack(side="left", padx=(8, 0))
+        self.l_cle_msg = tk.Label(lic, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), anchor="w", wraplength=520, justify="left")
+        self.l_cle_msg.pack(anchor="w", pady=(6, 0))
+
+        pw = T.carte(p, pad=16)
+        pw.pack(fill="x", pady=(12, 0))
+        haut = tk.Frame(pw, bg=T.CARD)
+        haut.pack(fill="x")
+        tk.Label(haut, text="Mot de passe", bg=T.CARD, fg=T.TEXT, font=(T.FONT, 11, "bold")).pack(side="left")
+        self.b_pw = T.bouton(haut, "Changer", self.basculer_pw, "ghost", small=True)
+        self.b_pw.pack(side="right")
+        self.f_pw = tk.Frame(pw, bg=T.CARD)
+        self.v_p0, self.v_p1, self.v_p2 = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        for titre, var in (("Mot de passe actuel", self.v_p0), ("Nouveau mot de passe", self.v_p1), ("Confirme", self.v_p2)):
+            tk.Label(self.f_pw, text=titre, bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9)).pack(anchor="w", pady=(6, 0))
+            T.champ(self.f_pw, var, width=28, show="•").pack(anchor="w", ipady=3)
+        T.bouton(self.f_pw, "Enregistrer", self.changer_pw, "primary", small=True).pack(anchor="w", pady=(8, 0))
+        self.l_pw_msg = tk.Label(pw, text="", bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), anchor="w")
+        self.l_pw_msg.pack(anchor="w")
+
+        T.bouton(p, "Se déconnecter", self.deconnexion, "danger", small=True).pack(anchor="w", pady=(14, 0))
+        return p
+
+    def maj_compte(self):
+        nom = self.info.get("name", "")
+        self.l_avatar.config(text=(nom[:1] or "?").upper())
+        self.l_cnom.config(text=nom)
+        admin = self.info.get("role") == "admin"
+        self.l_crole.config(text="Administrateur" if admin else "Membre", fg=T.AMBER if admin else T.MUTED)
+        lic = bool(self.info.get("licensed"))
+        key = self.info.get("key", "")
+        self.f_cle.pack_forget()
+        if admin:
+            self.l_lic.config(text="✔  Les administrateurs n'ont pas besoin de clé.", fg=T.GREEN)
+        elif lic:
+            masque = (key[:4] + "-••••-••••-" + key[-4:]) if len(key) >= 8 else "••••"
+            self.l_lic.config(text=f"✔  Licence active · {masque}", fg=T.GREEN)
+            self.f_cle.pack(anchor="w")
+            self.b_act.config(text="Changer")
+        else:
+            self.l_lic.config(text="Aucune clé active. Entre ta clé ci-dessous pour débloquer OpenDoor.", fg=T.AMBER)
+            self.f_cle.pack(anchor="w")
+            self.b_act.config(text="Activer")
 
     def copier_id(self):
         self.root.clipboard_clear()
@@ -259,203 +426,248 @@ class Launcher:
         self.b_copy.config(text="Copié ✔")
         self.root.after(1500, lambda: self.b_copy.config(text="Copier"))
 
-    def connexion(self):
-        key = self.v_key.get().strip()
-        if len(key) < 8:
-            self.l_err.config(text="Entre ta clé d'accès.")
-            return
-        nom = self.v_nom.get().strip()[:24]
-        try:
-            core.save_license(display_name=nom)
-        except Exception:
-            pass
-        self.demarrer(key)
+    def activer_cle(self):
+        cle = self.v_cle.get().strip()
+        if len(cle) < 8:
+            return self.l_cle_msg.config(text="Entre ta clé (format XXXX-XXXX-XXXX-XXXX).", fg=T.RED)
+        self.l_cle_msg.config(text="Vérification…", fg=T.MUTED)
 
-    def changer_cle(self):
+        def fini(res):
+            if not res.get("ok"):
+                if res.get("relogin"):
+                    return self.sortie_session(res.get("message", ""))
+                return self.l_cle_msg.config(text=res.get("message", "Erreur."), fg=T.RED)
+            self.v_cle.set("")
+            self.l_cle_msg.config(text="Clé activée ✔", fg=T.GREEN)
+            self.entrer(res, aller_accueil=True)
+        self.requete("/activate", {"username": self.acc.get("username", ""), "token": self.acc.get("token", ""),
+                                   "key": cle, "hwid": self.mid}, fini)
+
+    def basculer_pw(self):
+        if self.f_pw.winfo_ismapped():
+            self.f_pw.pack_forget()
+        else:
+            self.f_pw.pack(fill="x", before=self.l_pw_msg)
+
+    def changer_pw(self):
+        if self.v_p1.get() != self.v_p2.get():
+            return self.l_pw_msg.config(text="Les deux nouveaux mots de passe sont différents.", fg=T.RED)
+        if len(self.v_p1.get()) < 8:
+            return self.l_pw_msg.config(text="Au moins 8 caractères.", fg=T.RED)
+
+        def fini(res):
+            if not res.get("ok"):
+                return self.l_pw_msg.config(text=res.get("message", "Erreur."), fg=T.RED)
+            self.acc["token"] = res.get("token") or self.acc.get("token", "")
+            core.save_license(account=self.acc)
+            for v in (self.v_p0, self.v_p1, self.v_p2):
+                v.set("")
+            self.f_pw.pack_forget()
+            self.l_pw_msg.config(text="Mot de passe modifié ✔", fg=T.GREEN)
+        self.l_pw_msg.config(text="Un instant…", fg=T.MUTED)
+        self.requete("/change", {"username": self.acc.get("username", ""), "password": self.v_p0.get(),
+                                 "new_password": self.v_p1.get()}, fini)
+
+    def deconnexion(self):
         if self.busy:
             return
-        self.v_key.set("")
-        if self.auth_url:
-            core.save_license(account={}, key="", role="")
-            self.v_pw.set("")
-        self.afficher_login()
+        self.sortie_session("")
 
-    # ---------- Administration ----------
-    def maj_admin(self):
-        est_admin = bool(self.auth_url) and core.load_license().get("role") == "admin"
-        self.b_admin.pack_forget()
-        if est_admin:
-            self.b_admin.pack(side="left", padx=(6, 0))
+    def sortie_session(self, message):
+        core.save_license(account={}, key="", role="", licensed=False)
+        self.lic = core.load_license()
+        self.acc, self.info, self.ctx, self.erreur = {}, {}, None, ""
+        self.v_pw.set("")
+        self.v_pw2.set("")
+        self.afficher("auth")
+        self.basculer("login")
+        self.l_err_auth.config(text=message)
 
-    def ouvrir_admin(self):
-        acc = (core.load_license().get("account") or {})
-        if self.auth_url and acc.get("token"):
-            panel.Panel(self.root, self.auth_url, acc)
+    # ---------- Réglages ----------
+    def page_reglages(self, parent):
+        p = tk.Frame(parent, bg=T.BG)
+        self.entete(p, "Réglages")
+        carte = T.carte(p, pad=18)
+        carte.pack(fill="x")
+        lignes = (
+            ("Mode jeu", "OpenDoor s'ouvre dans une petite fenêtre toujours visible, pour ne pas gêner le jeu.", self.v_jeu),
+            ("Lancer automatiquement", "Démarre OpenDoor dès que tout est prêt, sans cliquer.", self.v_auto),
+            ("Fermer le launcher après le lancement", "Libère l'écran une fois OpenDoor démarré.", self.v_fermer),
+            ("Lancer en administrateur Windows", "Nécessaire si le jeu ignore les touches simulées. Windows demandera ton accord.", self.v_admin),
+        )
+        for i, (titre, aide, var) in enumerate(lignes):
+            l = tk.Frame(carte, bg=T.CARD)
+            l.pack(fill="x", pady=(0 if i == 0 else 12, 0))
+            txt = tk.Frame(l, bg=T.CARD)
+            txt.pack(side="left", fill="x", expand=True)
+            tk.Label(txt, text=titre, bg=T.CARD, fg=T.TEXT, font=(T.FONT, 11, "bold"), anchor="w").pack(anchor="w")
+            tk.Label(txt, text=aide, bg=T.CARD, fg=T.MUTED, font=(T.FONT, 9), anchor="w", wraplength=440,
+                     justify="left").pack(anchor="w")
+            T.Interrupteur(l, var, self.sauver_prefs).pack(side="right", padx=(10, 0))
+        return p
 
-    # ---------- Comptes ----------
-    def detecter_mode(self):
+    # ================= flux principal =================
+    def initialiser(self):
         try:
             m = core.fetch_manifest(self.cfg.get("manifest_url", ""))
-            self.q.put(("mode", (m.get("auth_url") or "").strip(), ""))
-        except Exception as e:
-            self.q.put(("mode", None, str(e)))
-
-    def mode_trouve(self, auth_url, erreur):
-        key = self.lic.get("key", "")
-        if auth_url is None:                       # serveur injoignable : mode hors ligne si clé connue
-            self.auth_url = ""
-            if key:
-                return self.demarrer(key)
-            return self.afficher_login("Impossible de joindre le serveur : " + erreur)
-        self.auth_url = auth_url
+            self.q.put(("auth_url", core.auth_url_from(m)))
+        except Exception:
+            self.q.put(("auth_url", core.DEFAULT_AUTH_URL))
         acc = self.lic.get("account") or {}
-        if auth_url:
-            if acc.get("username") and acc.get("token"):
-                self.afficher_progression()
-                self.l_bienv.config(text="Connexion…")
-                threading.Thread(target=self.appel_compte, daemon=True, args=(
-                    "/session", {"username": acc["username"], "token": acc["token"], "hwid": self.mid})).start()
-            else:
-                self.afficher_compte()
-        elif key:
-            self.demarrer(key)
+        if acc.get("username") and acc.get("token"):
+            self.acc = dict(acc)
+            res = core.auth_call(self.auth_url_pret(), "/session",
+                                 {"username": acc["username"], "token": acc["token"], "hwid": self.mid})
+            self.q.put(("session", res))
         else:
-            self.afficher_login()
+            self.q.put(("login", ""))
 
-    def appel_compte(self, chemin, corps):
-        self.q.put(("auth", chemin, corps, core.auth_call(self.auth_url, chemin, corps)))
+    def auth_url_pret(self):
+        for _ in range(50):
+            if getattr(self, "_auth_ok", False):
+                break
+            time.sleep(0.05)
+        return self.auth_url
 
-    def valider_compte(self):
+    def sur_session(self, res):
+        if res.get("ok"):
+            return self.entrer(res)
+        if res.get("reseau"):       # hors ligne : on garde l'accès 7 jours si la licence était valide
+            lic = self.lic
+            if lic.get("licensed") and time.time() - lic.get("last_ok", 0) < core.GRACE_DAYS * 86400:
+                return self.entrer({"ok": True, "name": lic.get("display_name", ""), "role": lic.get("role", "user"),
+                                    "licensed": True, "key": lic.get("key", ""), "message": ""}, offline=True)
+            return self.sortie_session("Impossible de joindre le serveur. Vérifie ta connexion internet.")
+        self.sortie_session(res.get("message", "Reconnecte-toi."))
+
+    def entrer(self, res, offline=False, aller_accueil=False):
+        token = res.get("token") or self.acc.get("token", "")
+        self.acc = {"username": res.get("name", self.acc.get("username", "")), "token": token}
+        self.info = dict(res)
+        if not offline:
+            core.save_license(account=self.acc, role=res.get("role", "user"), display_name=res.get("name", ""),
+                              licensed=bool(res.get("licensed")), key=res.get("key", ""), last_ok=time.time())
+        self.lic = core.load_license()
+        if res.get("must_change"):
+            self.afficher("chg")
+            return
+        self.l_pied_nom.config(text=res.get("name", ""))
+        admin = res.get("role") == "admin"
+        ligne = self.nav["admin"][0]
+        ligne.pack_forget()
+        if admin:
+            ligne.pack(fill="x", pady=1, after=self.nav["compte"][0])
+        self.maj_compte()
+        self.afficher("hub")
+        if aller_accueil or self.page not in self.pages or (self.page == "admin" and not admin):
+            self.page = "accueil"
+        self.aller(self.page)
+        self.erreur = ""
+        if res.get("licensed"):
+            self.demarrer(offline=offline)
+        else:
+            self.ctx = None
+            self.maj_accueil()
+
+    def valider_auth(self):
         user, pw = self.v_user.get().strip(), self.v_pw.get()
         if not user or not pw:
-            return self.l_err_acc.config(text="Entre ton nom d'utilisateur et ton mot de passe.")
-        if self.mode_acc == "register":
+            return self.l_err_auth.config(text="Entre ton nom d'utilisateur et ton mot de passe.")
+        if self.mode_auth == "register":
             if pw != self.v_pw2.get():
-                return self.l_err_acc.config(text="Les deux mots de passe sont différents.")
-            if len(self.v_ckey.get().strip()) < 8:
-                return self.l_err_acc.config(text="Entre la clé d'accès donnée par l'administrateur.")
+                return self.l_err_auth.config(text="Les deux mots de passe sont différents.")
             chemin = "/register"
-            corps = {"username": user, "password": pw, "key": self.v_ckey.get().strip(), "hwid": self.mid}
         else:
-            chemin, corps = "/login", {"username": user, "password": pw, "hwid": self.mid}
+            chemin = "/login"
+        self.l_err_auth.config(text="Un instant…", fg=T.MUTED)
         self.pw_tmp = pw
-        self.l_err_acc.config(text="Un instant…")
-        threading.Thread(target=self.appel_compte, daemon=True, args=(chemin, corps)).start()
 
-    def valider_changement(self):
+        def fini(res):
+            self.l_err_auth.config(fg=T.RED)
+            if not res.get("ok"):
+                return self.l_err_auth.config(text=res.get("message", "Erreur."))
+            self.v_pw.set("")
+            self.v_pw2.set("")
+            self.entrer(res)
+        self.requete(chemin, {"username": user, "password": pw, "hwid": self.mid}, fini)
+
+    def valider_changement_force(self):
         a, b = self.v_n1.get(), self.v_n2.get()
         if a != b:
             return self.l_err_chg.config(text="Les deux mots de passe sont différents.")
         if len(a) < 8:
             return self.l_err_chg.config(text="Au moins 8 caractères.")
         self.l_err_chg.config(text="Un instant…")
-        self.nouveau_pw = a
-        threading.Thread(target=self.appel_compte, daemon=True, args=("/change", {
-            "username": self.compte_nom, "password": self.pw_tmp, "new_password": a})).start()
 
-    def reponse_compte(self, chemin, corps, res):
-        if res.get("ok"):
-            self.compte_nom = res["name"]
-            token = res.get("token") or (self.lic.get("account") or {}).get("token", "")
-            core.save_license(account={"username": res["name"], "token": token}, key=res["key"],
-                              display_name=res["name"], role=res.get("role", "user"))
-            self.lic = core.load_license()
-            if res.get("must_change") and chemin != "/change":
-                self.cacher_tout()
-                self.l_sous.config(text="Nouveau mot de passe requis")
-                self.f_chg.pack(fill="x", pady=(14, 0))
-                return
+        def fini(res):
+            if not res.get("ok"):
+                return self.l_err_chg.config(text=res.get("message", "Erreur."))
             self.pw_tmp = ""
-            return self.demarrer(res["key"], serveur=True)
-        msg = res.get("message", "Erreur.")
-        if chemin == "/session" and res.get("reseau") and self.lic.get("key"):
-            return self.demarrer(self.lic["key"])      # hors ligne : délai de grâce de la licence
-        if chemin == "/session":
-            core.save_license(account={}, key="" if res.get("relogin") else self.lic.get("key", ""))
-            return self.afficher_compte(msg)
-        if chemin == "/change":
-            return self.l_err_chg.config(text=msg)
-        self.l_err_acc.config(text=msg)
+            self.v_n1.set("")
+            self.v_n2.set("")
+            self.entrer(res)
+        self.requete("/change", {"username": self.info.get("name", ""), "password": self.pw_tmp, "new_password": a}, fini)
 
-    def reessayer(self):
+    # ---------- préparation de l'appli ----------
+    def demarrer(self, offline=False):
         if self.busy:
             return
-        key = self.v_key.get().strip() or core.load_license().get("key", "") or getattr(self, "key", "")
-        if key:
-            self.demarrer(key, serveur=getattr(self, "serveur", False))
-
-    def sauver_prefs(self):
-        try:
-            core.save_license(admin=self.v_admin.get(), auto=self.v_auto.get())
-        except Exception:
-            pass
-
-    # ---------- Pipeline ----------
-    def demarrer(self, key, serveur=False):
-        if self.busy:
-            return
-        self.busy = True
-        self.serveur = serveur
-        self.ctx = None
-        self.etape = None
-        self.key = key
-        self.afficher_progression()
-        self.l_bienv.config(text="Préparation…")
-        self.l_msg.config(text="", fg=ORANGE)
-        self.b_retry.pack_forget()
-        self.b_play.config(state="disabled", bg=CARD2, fg=MUTED)
+        self.busy, self.ctx, self.etape, self.erreur = True, None, None, ""
+        self.offline = offline
         for ic, det in self.lignes:
-            ic.config(text="○", fg=MUTED)
-            det.config(text="", fg=MUTED)
+            ic.config(text="○", fg=T.MUTED)
+            det.config(text="", fg=T.MUTED)
         self.txt.config(state="normal")
         self.txt.delete("1.0", "end")
         self.txt.config(state="disabled")
         self.progres(0)
-        threading.Thread(target=self.travail, args=(key, serveur), daemon=True).start()
+        self.maj_accueil()
+        threading.Thread(target=self.travail, daemon=True).start()
 
-    def travail(self, key, serveur=False):
+    def travail(self):
         q = self.q
         try:
             ctx = core.run_pipeline(
-                key, self.cfg,
-                report=lambda i, s, m: q.put(("step", i, s, m)),
-                log=lambda m: q.put(("log", m)),
-                progress=lambda f: q.put(("progress", f)),
-                display_name=core.load_license().get("display_name", ""),
-                server_checked=serveur)
+                self.cfg, report=lambda i, s, m: q.put(("step", i, s, m)),
+                log=lambda m: q.put(("log", m)), progress=lambda f: q.put(("progress", f)),
+                name=self.info.get("name", ""), offline=self.offline)
             q.put(("done", ctx))
         except core.LauncherError as e:
-            q.put(("fail", str(e), e.relogin))
-        except Exception as e:  # erreur inattendue
-            q.put(("fail", f"Erreur inattendue : {e}", False))
+            q.put(("fail", str(e)))
+        except Exception as e:
+            q.put(("fail", f"Erreur inattendue : {e}"))
 
     def poll(self):
         try:
             while True:
                 msg = self.q.get_nowait()
-                kind = msg[0]
-                if kind == "step":
+                k = msg[0]
+                if k == "auth_url":
+                    self.auth_url, self._auth_ok = msg[1], True
+                elif k == "login":
+                    self.afficher("auth")
+                elif k == "session":
+                    self.sur_session(msg[1])
+                elif k == "cb":
+                    msg[1](msg[2])
+                elif k == "step":
                     _, i, etat, texte = msg
                     sym, col = ICONES[etat]
                     ic, det = self.lignes[i]
                     self.etape = i if etat == "run" else self.etape
                     ic.config(text=sym, fg=col)
-                    det.config(text=texte, fg=TEXT if etat in ("ok", "run") else col)
-                elif kind == "log":
+                    det.config(text=texte, fg=T.TEXT if etat in ("ok", "run") else col)
+                elif k == "log":
                     self.journal(msg[1])
-                elif kind == "progress":
+                elif k == "progress":
                     self.progres(msg[1])
-                elif kind == "mode":
-                    self.mode_trouve(msg[1], msg[2])
-                elif kind == "auth":
-                    self.reponse_compte(msg[1], msg[2], msg[3])
-                elif kind == "done":
+                elif k == "done":
                     self.fini(msg[1])
-                elif kind == "fail":
-                    self.echec(msg[1], msg[2])
+                elif k == "fail":
+                    self.echec(msg[1])
         except queue.Empty:
             pass
-        self.root.after(150, self.poll)
+        self.root.after(120, self.poll)
 
     def journal(self, texte):
         self.txt.config(state="normal")
@@ -467,46 +679,38 @@ class Launcher:
 
     def progres(self, frac):
         w = self.barre.winfo_width() or 400
-        self.barre.coords(self.barre_rect, 0, 0, int(w * max(0.0, min(1.0, frac))), 6)
+        self.barre.coords(self.barre_rect, 0, 0, int(w * max(0.0, min(1.0, frac))), 5)
 
     def fini(self, ctx):
-        self.busy = False
-        self.ctx = ctx
-        nom = f" {ctx['name']}" if ctx["name"] else ""
-        self.l_bienv.config(text=f"Tout est prêt{nom} ✔  (appli v{ctx.get('version', '?')})")
-        self.l_msg.config(text=ctx.get("message", ""))
+        self.busy, self.ctx = False, ctx
         self.progres(1)
-        self.maj_admin()
-        self.b_play.config(state="normal", bg=GREEN, fg="#08210f")
+        self.maj_accueil()
         if self.v_auto.get():
-            self.l_bienv.config(text=self.l_bienv.cget("text") + "  — lancement…")
-            self.root.after(1200, self.lancer)
+            self.root.after(1000, self.lancer)
 
-    def echec(self, message, relogin):
+    def echec(self, message):
         self.busy = False
-        if relogin:
-            core.save_license(key="")
-            self.afficher_login(message)
-            return
-        self.l_bienv.config(text="Une étape a échoué")
         if self.etape is not None:
             ic, det = self.lignes[self.etape]
-            ic.config(text=ICONES["err"][0], fg=RED)
-            det.config(text="Échec", fg=RED)
-        self.l_msg.config(text=message, fg=RED)
-        self.b_retry.pack(side="left", padx=(6, 0))
+            ic.config(text=ICONES["err"][0], fg=T.RED)
+            det.config(text="Échec", fg=T.RED)
+        self.erreur = message
+        self.maj_accueil()
 
     def lancer(self):
-        if not self.ctx:
+        if not self.ctx or self.busy:
             return
         self.sauver_prefs()
         try:
-            core.launch_app(self.ctx["entry"], admin=self.v_admin.get(),
-                            name=self.ctx.get("name", ""))
+            core.launch_app(self.ctx["entry"], admin=self.v_admin.get(), name=self.info.get("name", ""),
+                            compact=self.v_jeu.get())
         except core.LauncherError as e:
-            self.l_msg.config(text=str(e), fg=RED)
-            return
-        self.root.after(800, self.root.destroy)
+            self.erreur = str(e)
+            return self.maj_accueil()
+        if self.v_fermer.get():
+            self.root.after(800, self.root.destroy)
+        else:
+            self.l_sous.config(text="OpenDoor est lancé ✔")
 
 
 def main():

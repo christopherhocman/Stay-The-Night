@@ -509,7 +509,83 @@ class App:
 
         keyboard.Listener(on_press=self.on_key).start()
         root.protocol("WM_DELETE_WINDOW", self.fermer)
+        self.mini = None
         self.poll()
+        if self.mode_jeu_demande():
+            root.after(200, self.vers_mini)
+
+    # ---------- Mode jeu (petite fenêtre) ----------
+    def mode_jeu_demande(self):
+        try:
+            with open(os.path.join(os.environ["OPENDOOR_CONFIG_DIR"], "profil.json"), encoding="utf-8") as f:
+                return bool(json.load(f).get("mode_jeu"))
+        except Exception:
+            return False
+
+    def vers_mini(self):
+        if self.mini is None:
+            m = tk.Toplevel(self.root)
+            m.title("OpenDoor")
+            m.configure(bg=T["bg"])
+            m.resizable(False, False)
+            m.attributes("-topmost", True)
+            try:
+                for _b in (getattr(sys, "_MEIPASS", ""), os.path.dirname(os.path.abspath(__file__))):
+                    _i = os.path.join(_b, "OpenDoor.ico")
+                    if _b and os.path.exists(_i):
+                        m.iconbitmap(_i)
+                        break
+            except Exception:
+                pass
+            m.protocol("WM_DELETE_WINDOW", self.fermer)
+            haut = tk.Frame(m, bg=T["bg"], padx=10, pady=8)
+            haut.pack(fill="x")
+            tk.Label(haut, text="OpenDoor", bg=T["bg"], fg=T["text"], font=(FONT, 10, "bold")).pack(side="left")
+            self.mi_statut = tk.Label(haut, text="", font=(FONT, 8, "bold"), padx=8, pady=2)
+            self.mi_statut.pack(side="left", padx=8)
+            tk.Button(haut, text="⤢", command=self.vers_complet, bg=T["card2"], fg=T["text"], relief="flat",
+                      bd=0, padx=8, cursor="hand2", font=(FONT, 10, "bold")).pack(side="right")
+            corps = tk.Frame(m, bg=T["card"], padx=10, pady=6)
+            corps.pack(fill="x", padx=10)
+            self.mi_acc = tk.Label(corps, text="", bg=T["card"], fg=T["text"], font=(FONT, 11, "bold"))
+            self.mi_acc.pack(side="left")
+            self.mi_gain = tk.Label(corps, text="", bg=T["card"], fg=T["green"], font=(FONT, 11, "bold"))
+            self.mi_gain.pack(side="left", padx=14)
+            self.mi_temps = tk.Label(corps, text="", bg=T["card"], fg=T["muted"], font=(FONT, 9))
+            self.mi_temps.pack(side="right")
+            bas = tk.Frame(m, bg=T["bg"], padx=10, pady=8)
+            bas.pack(fill="x")
+            self.mi_start = tk.Button(bas, text="▶ Démarrer", command=self.demarrer, relief="flat", bd=0,
+                                      cursor="hand2", font=(FONT, 9, "bold"), padx=10, pady=4)
+            self.mi_start.pack(side="left", fill="x", expand=True)
+            self.mi_stop = tk.Button(bas, text="■ Arrêter", command=self.arreter, relief="flat", bd=0,
+                                     cursor="hand2", font=(FONT, 9, "bold"), padx=10, pady=4)
+            self.mi_stop.pack(side="left", fill="x", expand=True, padx=(6, 0))
+            m.geometry("+20+20")
+            self.mini = m
+        self.root.withdraw()
+        self.mini.deiconify()
+        self.maj_mini()
+
+    def vers_complet(self):
+        if self.mini is not None:
+            self.mini.withdraw()
+        self.root.deiconify()
+
+    def maj_mini(self):
+        if getattr(self, "mini", None) is None:
+            return
+        on = self.en_cours()
+        self.mi_statut.config(text="● En cours" if on else "● Arrêté", bg=T["ok_bg"] if on else T["err_bg"],
+                              fg=T["green"] if on else T["red"])
+        self.mi_start.config(state="disabled" if on else "normal", bg=T["card2"] if on else T["start"],
+                             fg=T["muted"] if on else T["start_fg"])
+        self.mi_stop.config(state="normal" if on else "disabled", bg=T["red"] if on else T["card2"],
+                            fg="white" if on else T["muted"])
+        s = self.session_s
+        self.mi_acc.config(text=f"✔ {self.accepts}")
+        self.mi_gain.config(text=(f"${self.total:,}".replace(",", " ") if "texte" in self.zones else ""))
+        self.mi_temps.config(text=f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}")
 
     # ---------- Interface ----------
     def carte(self, parent, titre, col):
@@ -933,6 +1009,7 @@ class App:
         self._set(self.c_gain, gain, T["green"] if self.total else T["text"])
         self._set(self.c_sess, duree)
         self._set(self.c_der, derniere)
+        self.maj_mini()
         if self.en_cours() and self.live_ratio is not None:
             seuil = self.reglages["seuil"]
             vu = self.live_ratio >= seuil
@@ -1009,6 +1086,7 @@ class App:
             self.envoyer_bilan()
 
     def maj_statut(self, on):
+        self.maj_mini()
         if on:
             self.l_statut.config(text="●  En cours", bg=T["ok_bg"], fg=T["green"])
             self.b_start.config(state="disabled", bg=T["card2"], fg=T["muted"])
