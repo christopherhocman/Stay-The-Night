@@ -59,6 +59,7 @@ class Interrupteur(tk.Canvas):
         super().__init__(parent, width=44, height=24, bg=bg, highlightthickness=0, cursor="hand2")
         self.var, self.command = variable, command
         self.bind("<Button-1>", self.basculer)
+        self.var.trace_add("write", lambda *a: self.dessiner())   # plusieurs interrupteurs sur la même option
         self.dessiner()
 
     def basculer(self, _e=None):
