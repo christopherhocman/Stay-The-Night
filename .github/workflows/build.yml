@@ -35,9 +35,19 @@ jobs:
         run: >
           python -m PyInstaller --noconfirm --onefile --windowed --name OpenDoor --paths .
           --add-data "app;app" --add-data "launcher_config.json;."
-          --hidden-import mss --hidden-import pytesseract --hidden-import pydirectinput
-          --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32
-          --hidden-import winsound OpenDoor_exe.py
+          --hidden-import mss
+          --hidden-import numpy
+          --hidden-import PIL
+          --hidden-import PIL.Image
+          --hidden-import pytesseract
+          --hidden-import pydirectinput
+          --hidden-import pynput.keyboard._win32
+          --hidden-import pynput.mouse._win32
+          --hidden-import tkinter.messagebox
+          --hidden-import tkinter.filedialog
+          --hidden-import tkinter.ttk
+          --hidden-import winsound
+          --hidden-import winreg OpenDoor_exe.py
 
       - name: Mettre OpenDoor.exe en téléchargement
         uses: softprops/action-gh-release@v2
