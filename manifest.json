@@ -9,5 +9,6 @@
       "name": "moi",
       "active": true
     }
-  }
+  },
+  "auth_url": "https://opendoor-auth.christopherhocman.workers.dev"
 }
